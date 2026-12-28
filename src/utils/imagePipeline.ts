@@ -10,7 +10,7 @@
  * 6. Production-grade error handling for corrupted or unreadable image uploads.
  */
 
-import { supabase, SUPABASE_BUCKETS, getValidatedSession, normalizePermanentSupabaseUrl } from './supabase';
+import { supabase, SUPABASE_BUCKETS } from './supabase';
 
 export interface ImageCropParameters {
   /** Offset X in viewport pixels */
@@ -231,16 +231,13 @@ export async function uploadOptimizedAvatarToSupabase(
   blob: Blob,
   ownerUid?: string
 ): Promise<{ publicUrl: string; storagePath: string }> {
-  // Validate and refresh active session if near expiry
-  let sessionUserId = ownerUid || '';
-  try {
-    const validated = await getValidatedSession();
-    sessionUserId = ownerUid || validated.user.id;
-  } catch {
+  // Validate active session
+  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+  if (sessionErr || !sessionData?.session?.user) {
     throw new Error('Active owner session required to upload profile picture. Please log in.');
   }
 
-  const uid = sessionUserId;
+  const uid = ownerUid || sessionData.session.user.id;
   const fileExtension = blob.type === 'image/webp' ? 'webp' : 'jpg';
   const fileName = `avatar_500x500_${Date.now()}.${fileExtension}`;
   const storagePath = `${uid}/${fileName}`;
@@ -259,12 +256,12 @@ export async function uploadOptimizedAvatarToSupabase(
     throw new Error(`Failed to upload to avatars bucket: ${uploadError.message}`);
   }
 
-  // 2. Obtain permanent absolute public URL
+  // 2. Obtain absolute public URL
   const { data: urlData } = supabase.storage
     .from(SUPABASE_BUCKETS.AVATARS)
     .getPublicUrl(storagePath);
 
-  const publicUrl = normalizePermanentSupabaseUrl(urlData?.publicUrl);
+  const publicUrl = urlData?.publicUrl;
   if (!publicUrl) {
     throw new Error('Failed to retrieve public URL from Supabase avatars bucket.');
   }
@@ -284,7 +281,6 @@ export async function uploadOptimizedAvatarToSupabase(
   // 4. Update browser localStorage for 0ms visual hydration
   try {
     localStorage.setItem('fesline_stored_profile_avatar_url', publicUrl);
-    localStorage.setItem('fesline_custom_profile_avatar', publicUrl);
     window.dispatchEvent(new CustomEvent('fesline-profile-avatar-updated', { detail: { avatarUrl: publicUrl } }));
     window.dispatchEvent(new Event('storage'));
   } catch {}

@@ -7,7 +7,6 @@ import {
   isEmailConfirmedUser,
   isRealOwnerUser,
   getSessionAalClaim,
-  getAuthenticatedBearerHeaders,
 } from './supabase';
 
 export {
@@ -548,13 +547,18 @@ export async function recordAdminAuthAttempt(params: {
   email?: string;
 }): Promise<AuthRateLimitStatus> {
   try {
-    const authHeaders = params.success ? await getAuthenticatedBearerHeaders() : {};
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (params.success) {
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (data?.session?.access_token) {
+          headers.Authorization = `Bearer ${data.session.access_token}`;
+        }
+      } catch {}
+    }
     const resp = await fetch('/api/admin/auth/attempt', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authHeaders,
-      },
+      headers,
       body: JSON.stringify({
         action: params.action,
         success: params.success,

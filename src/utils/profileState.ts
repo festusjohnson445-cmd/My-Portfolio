@@ -260,7 +260,6 @@ export async function pushProfileToServer(payload: { avatar?: string; bio?: Prof
 }
 
 let syncInFlightPromise: Promise<void> | null = null;
-let lastForceProfileSyncAt = 0;
 
 /**
  * Fetch global persistent profile concurrently from Supabase, Firestore, & backend server
@@ -269,9 +268,6 @@ let lastForceProfileSyncAt = 0;
 export async function syncGlobalProfileWithServer(force = false): Promise<void> {
   if (!force && isProfileHydrated) return;
   if (syncInFlightPromise && !force) return syncInFlightPromise;
-  if (force) {
-    lastForceProfileSyncAt = Date.now();
-  }
 
   const runSync = async () => {
     try {
@@ -500,8 +496,11 @@ function applyPersistentProfile(
   const allowNonDocFields = isAuthoritative || !hasAuthoritativeSupabaseProfile;
 
   if (allowNonDocFields && avatar !== undefined && typeof avatar === 'string') {
-    const cleanAvatar = normalizePermanentSupabaseUrl(avatar.trim()) || avatar.trim();
-    if (cleanAvatar !== memoryAvatar) {
+    const cleanAvatar = normalizePermanentSupabaseUrl(avatar);
+    const isLegacyLocalPlaceholder =
+      cleanAvatar.includes('/api/profile/picture') &&
+      Boolean(memoryAvatar && /^https?:\/\//i.test(memoryAvatar) && !memoryAvatar.includes('/api/profile/picture'));
+    if (!isLegacyLocalPlaceholder && cleanAvatar !== memoryAvatar) {
       memoryAvatar = cleanAvatar;
       try {
         if (cleanAvatar) {
@@ -577,10 +576,12 @@ function applyPersistentProfile(
       documents.forEach((d) => {
         if (d && d.id && !deletedIds.has(d.id)) {
           const localMatch = localMap.get(d.id);
+          const rawAttachment = d.attachmentDataUrl || localMatch?.attachmentDataUrl;
+          const rawPreview = d.previewImageDataUrl || localMatch?.previewImageDataUrl;
           mergedMap.set(d.id, {
             ...d,
-            attachmentDataUrl: normalizePermanentSupabaseUrl(d.attachmentDataUrl) || d.attachmentDataUrl || localMatch?.attachmentDataUrl,
-            previewImageDataUrl: normalizePermanentSupabaseUrl(d.previewImageDataUrl) || d.previewImageDataUrl || localMatch?.previewImageDataUrl,
+            attachmentDataUrl: rawAttachment ? normalizePermanentSupabaseUrl(rawAttachment) : undefined,
+            previewImageDataUrl: rawPreview ? normalizePermanentSupabaseUrl(rawPreview) : undefined,
             attachmentName: d.attachmentName || localMatch?.attachmentName,
             attachmentSize: d.attachmentSize || localMatch?.attachmentSize,
           });
@@ -599,8 +600,8 @@ function applyPersistentProfile(
           const existing = mergedMap.get(d.id)!;
           mergedMap.set(d.id, {
             ...existing,
-            attachmentDataUrl: existing.attachmentDataUrl || normalizePermanentSupabaseUrl(d.attachmentDataUrl) || d.attachmentDataUrl,
-            previewImageDataUrl: existing.previewImageDataUrl || normalizePermanentSupabaseUrl(d.previewImageDataUrl) || d.previewImageDataUrl,
+            attachmentDataUrl: existing.attachmentDataUrl || d.attachmentDataUrl,
+            previewImageDataUrl: existing.previewImageDataUrl || d.previewImageDataUrl,
             attachmentName: existing.attachmentName || d.attachmentName,
             attachmentSize: existing.attachmentSize || d.attachmentSize,
           });
@@ -655,15 +656,12 @@ function applyPersistentProfile(
  * Get profile avatar from in-memory cache, storage, or default
  */
 export function getStoredAvatar(): string {
-  if (memoryAvatar && memoryAvatar.trim()) {
-    return normalizePermanentSupabaseUrl(memoryAvatar) || memoryAvatar;
-  }
+  if (memoryAvatar && memoryAvatar.trim()) return memoryAvatar;
   try {
     const saved = localStorage.getItem(STORAGE_KEY_AVATAR);
     if (saved && saved.trim()) {
-      const normalized = normalizePermanentSupabaseUrl(saved) || saved;
-      memoryAvatar = normalized;
-      return normalized;
+      memoryAvatar = saved;
+      return saved;
     }
   } catch {}
   return DEFAULT_AVATAR;
@@ -695,7 +693,7 @@ export async function saveStoredAvatar(avatarUrlOrFile: string | File | Blob): P
 
   // If avatarUrlOrFile is already a final public URL (e.g. uploaded via imagePipeline), update caches and DB directly
   if (typeof avatarUrlOrFile === 'string' && avatarUrlOrFile.startsWith('http')) {
-    const finalUrl = normalizePermanentSupabaseUrl(avatarUrlOrFile) || avatarUrlOrFile;
+    const finalUrl = avatarUrlOrFile;
     memoryAvatar = finalUrl;
     memoryUpdatedAt = nowIso;
     try {
@@ -1134,23 +1132,16 @@ export function useProfileSync() {
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        const shouldForce = Date.now() - lastForceProfileSyncAt > 30_000;
-        syncGlobalProfileWithServer(shouldForce).then(() => sync());
+        syncGlobalProfileWithServer().then(() => sync());
       }
     };
-    const handleOnline = () => {
-      const shouldForce = Date.now() - lastForceProfileSyncAt > 10_000;
-      syncGlobalProfileWithServer(shouldForce).then(() => sync());
-    };
     document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('online', handleOnline);
 
     return () => {
       window.removeEventListener(EVENT_PROFILE_UPDATED, sync);
       window.removeEventListener('storage', sync);
       window.removeEventListener('focus', sync);
       document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('online', handleOnline);
     };
   }, [sync]);
 

@@ -58,7 +58,6 @@ import {
   subscribeToSupabaseMaterialsChanges,
   incrementMaterialViewsInSupabase,
   toggleMaterialLikeInSupabase,
-  getValidatedSession,
   getAuthenticatedOwnerUid,
   ensureValidUuid,
   getAuthenticatedBearerHeaders,
@@ -272,37 +271,15 @@ export const EngineeringHubPdfCardThumbnail: React.FC<{
     };
   }, [doc.id, doc.fileName, doc.fileType, doc.previewUrl, docSource, cachedThumb, isNearViewport, canRenderFirstPage, isTooLargeRemote, needsHiResUpgrade]);
 
-  const [imgFailed, setImgFailed] = useState(false);
-  const [imgRetry, setImgRetry] = useState(0);
-
-  useEffect(() => {
-    setImgFailed(false);
-    setImgRetry(0);
-  }, [doc.id, renderedImg]);
-
-  useEffect(() => {
-    const handleOnline = () => {
-      setImgFailed(false);
-      setImgRetry(0);
-    };
-    window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
-  }, []);
-
-  if (renderedImg && !imgFailed) {
-    const displayImg =
-      imgRetry > 0 && /^https?:\/\//i.test(renderedImg)
-        ? `${renderedImg}${renderedImg.includes('?') ? '&' : '?'}_r=${imgRetry}`
-        : renderedImg;
+  if (renderedImg) {
     return (
       <div className="w-full h-full bg-slate-100/80 flex items-start justify-center overflow-hidden p-1.5 sm:p-2">
         <div className="w-full h-full bg-white rounded-md border border-slate-200/90 shadow-2xs overflow-hidden">
           <img
-            src={displayImg}
+            src={renderedImg}
             alt={doc.title || doc.fileName}
             loading="lazy"
             decoding="async"
-            referrerPolicy="no-referrer"
             onLoad={(e) => {
               if (
                 e.currentTarget.naturalWidth > 0 &&
@@ -315,13 +292,6 @@ export const EngineeringHubPdfCardThumbnail: React.FC<{
               ) {
                 upgradedRef.current.add(doc.id);
                 setNeedsHiResUpgrade(true);
-              }
-            }}
-            onError={() => {
-              if (imgRetry < 1 && /^https?:\/\//i.test(renderedImg)) {
-                setImgRetry((c) => c + 1);
-              } else {
-                setImgFailed(true);
               }
             }}
             className="w-full h-full object-cover object-top bg-white block group-hover:scale-[1.02] transition-transform duration-300"
@@ -550,11 +520,8 @@ export async function prewarmEngineeringHubDocuments(): Promise<void> {
             department: m.department || '',
             institution: m.institution || '',
             tags: Array.isArray(m.tags) ? m.tags : [],
-            previewUrl:
-              m.preview_url && !isMockDrawingPreview(m.preview_url)
-                ? normalizePermanentSupabaseUrl(m.preview_url)
-                : undefined,
-            downloadUrl: normalizePermanentSupabaseUrl(m.download_url || m.file_url || `/api/documents/files/${m.id}`),
+            previewUrl: m.preview_url && !isMockDrawingPreview(m.preview_url) ? m.preview_url : undefined,
+            downloadUrl: m.download_url || m.file_url || `/api/documents/files/${m.id}`,
             hasServerFile: true,
             isCustomUpload: true,
             ...(m.storage_path ? { storagePath: m.storage_path } : {}),
@@ -677,19 +644,20 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
           if (m && m.id && !deletedIds.has(m.id)) {
             activeSupaIds.add(m.id);
             const existing = cacheLookup.get(m.id);
-            const resolvedDownloadUrl = normalizePermanentSupabaseUrl(
+            const rawDownloadUrl =
               m.download_url ||
-                m.file_url ||
-                (existing?.downloadUrl && String(existing.downloadUrl).startsWith('http')
-                  ? existing.downloadUrl
-                  : `/api/documents/files/${m.id}`)
-            );
-            const validPreview =
+              m.file_url ||
+              (existing?.downloadUrl && String(existing.downloadUrl).startsWith('http')
+                ? existing.downloadUrl
+                : `/api/documents/files/${m.id}`);
+            const resolvedDownloadUrl = normalizePermanentSupabaseUrl(rawDownloadUrl);
+            const rawPreview =
               m.preview_url && !isMockDrawingPreview(m.preview_url)
-                ? normalizePermanentSupabaseUrl(m.preview_url)
+                ? m.preview_url
                 : existing?.previewUrl && !isMockDrawingPreview(existing.previewUrl)
-                ? normalizePermanentSupabaseUrl(existing.previewUrl)
+                ? existing.previewUrl
                 : undefined;
+            const validPreview = rawPreview ? normalizePermanentSupabaseUrl(rawPreview) : undefined;
 
             supaDocsMap.set(m.id, {
               id: m.id,
@@ -911,18 +879,19 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
       loadDocuments(true);
     };
 
-    let lastWakeRefreshAt = 0;
-    const handleWakeResync = () => {
-      if (document.visibilityState && document.visibilityState !== 'visible') return;
-      if (Date.now() - lastWakeRefreshAt < 20_000) return;
-      lastWakeRefreshAt = Date.now();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadDocuments(true);
+      }
+    };
+    const handleOnline = () => {
       loadDocuments(true);
     };
 
     window.addEventListener('fesline_hub_docs_updated', handleUpdate);
     window.addEventListener('storage', handleUpdate);
-    window.addEventListener('online', handleWakeResync);
-    document.addEventListener('visibilitychange', handleWakeResync);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     const unsubscribeSupabase = subscribeToSupabaseMaterialsChanges(() => {
       loadDocuments(true);
@@ -933,8 +902,8 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
       unsubscribeSupabase();
       window.removeEventListener('fesline_hub_docs_updated', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
-      window.removeEventListener('online', handleWakeResync);
-      document.removeEventListener('visibilitychange', handleWakeResync);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [loadDocuments]);
 

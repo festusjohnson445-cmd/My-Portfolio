@@ -381,7 +381,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [editAvatar, setEditAvatar] = useState<string>(profileAvatar);
   const [optimisticAvatarUrl, setOptimisticAvatarUrl] = useState<string | null>(null);
   const [avatarImgError, setAvatarImgError] = useState(false);
-  const [avatarImgRetry, setAvatarImgRetry] = useState(0);
   const [bioSaveNotice, setBioSaveNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Delete Profile Picture Modal State
@@ -400,7 +399,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       await syncResetAvatar();
       setEditAvatar('');
       setAvatarImgError(false);
-      setAvatarImgRetry(0);
       setIsDeleteAvatarModalOpen(false);
       setBioSaveNotice({ text: 'Profile picture removed successfully.' });
       setTimeout(() => setBioSaveNotice(null), 4000);
@@ -413,26 +411,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   useEffect(() => {
     setAvatarImgError(false);
-    setAvatarImgRetry(0);
     if (!isEditingBio) {
       setEditBioForm(bioData);
       setEditAvatar(profileAvatar);
     }
-  }, [bioData, profileAvatar, profileUpdatedAt, isEditingBio]);
-
-  useEffect(() => {
-    const recoverAvatarOnWake = () => {
-      if (document.visibilityState && document.visibilityState !== 'visible') return;
-      setAvatarImgError(false);
-      setAvatarImgRetry(0);
-    };
-    window.addEventListener('online', recoverAvatarOnWake);
-    document.addEventListener('visibilitychange', recoverAvatarOnWake);
-    return () => {
-      window.removeEventListener('online', recoverAvatarOnWake);
-      document.removeEventListener('visibilitychange', recoverAvatarOnWake);
-    };
-  }, []);
+  }, [bioData, profileAvatar, isEditingBio]);
 
   // Lightbox preview for full image/document view
   const [selectedPreviewDoc, setSelectedPreviewDoc] = useState<DocumentItem | null>(null);
@@ -739,11 +722,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           rate.message || 'Too many failed sign-in attempts. Please wait before trying again.'
         );
         return;
-      }
-
-      const { data: existingSess } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      if (existingSess?.session && (!existingSess.session.expires_at || existingSess.session.expires_at * 1000 <= Date.now())) {
-        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
       }
 
       const { data, error } = await supabase.auth.signInWithPassword({
@@ -2153,29 +2131,15 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
                 <div className="w-40 h-40 sm:w-48 sm:h-48 md:w-52 md:h-52 rounded-full overflow-hidden border-2 border-white/90 shadow-lg bg-slate-900 relative flex items-center justify-center">
                   {(optimisticAvatarUrl || (profileAvatar && !avatarImgError)) ? (
                     <img
-                      key={`${optimisticAvatarUrl || profileAvatar}_${avatarImgRetry}`}
-                      src={(() => {
-                        const base = optimisticAvatarUrl || withRecordVersion(profileAvatar, profileUpdatedAt);
-                        if (avatarImgRetry > 0 && base && /^https?:\/\//i.test(base)) {
-                          return `${base}${base.includes('?') ? '&' : '?'}_r=${avatarImgRetry}`;
-                        }
-                        return base;
-                      })()}
+                      key={optimisticAvatarUrl || profileAvatar}
+                      src={optimisticAvatarUrl || withRecordVersion(profileAvatar, profileUpdatedAt)}
                       alt="Festus, Olorunsogo Johnson - Profile Photo"
                       className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                       loading="eager"
                       decoding="sync"
-                      referrerPolicy="no-referrer"
                       onError={() => {
-                        if (optimisticAvatarUrl) {
-                          setOptimisticAvatarUrl(null);
-                          return;
-                        }
-                        if (avatarImgRetry < 1 && profileAvatar && /^https?:\/\//i.test(profileAvatar)) {
-                          setAvatarImgRetry((c) => c + 1);
-                        } else {
-                          setAvatarImgError(true);
-                        }
+                        if (optimisticAvatarUrl) setOptimisticAvatarUrl(null);
+                        setAvatarImgError(true);
                       }}
                     />
                   ) : (

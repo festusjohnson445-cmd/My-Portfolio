@@ -1460,8 +1460,8 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
   return (
     <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-16 space-y-5 font-serif text-slate-900">
       {/* Small, well-designed div container for heading */}
-      <div className="max-w-xs mx-auto px-4 py-2 rounded-xl bg-[#edf2f8] border border-[#b8c6d4] shadow-2xs text-center animate-fade-slide-up">
-        <h1 className="editorial-heading text-base sm:text-lg font-bold text-slate-950 text-center">
+      <div className="max-w-xs mx-auto px-4 py-2 rounded-xl bg-[#edf2f8] border border-[#b8c6d4] shadow-2xs text-center">
+        <h1 className="text-base sm:text-lg font-bold text-slate-950 tracking-tight text-center">
           Engineering Articles
         </h1>
       </div>
@@ -1707,7 +1707,7 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
                         )}
                       </div>
                       <h3
-                        className={`editorial-heading editorial-underline-link text-sm sm:text-[15px] font-bold text-slate-950 group-hover:text-cyan-900 transition-colors leading-snug line-clamp-2 ${textAlignClass}`}
+                        className={`text-sm sm:text-[15px] font-bold text-slate-950 group-hover:text-cyan-900 transition-colors leading-snug line-clamp-2 ${textAlignClass}`}
                       >
                         {art.title}
                       </h3>
