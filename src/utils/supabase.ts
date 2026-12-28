@@ -5,27 +5,58 @@ import { serializeMessagePayload } from './audioUtils';
 // 1. SUPABASE CLIENT INITIALIZATION & CONFIGURATION
 // ============================================================================
 
-const ENV_SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const ENV_SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+const DEFAULT_SUPABASE_URL = 'https://teszyojnwaedjvqaqake.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_-XgRARzNT0COeyl9FE66Lw_-k6wMWex';
+
+function cleanConfigValue(raw?: string | null): string {
+  let s = String(raw || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function normalizeValidSupabaseUrl(raw?: string | null, allowHttpLocalhost = false): string | null {
+  const cleaned = cleanConfigValue(raw).replace(/\/+$/, '');
+  if (!cleaned) return null;
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol === 'https:') {
+      return cleaned;
+    }
+    if (
+      allowHttpLocalhost &&
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return cleaned;
+    }
+  } catch {}
+  return null;
+}
+
+const ENV_SUPABASE_URL = cleanConfigValue(import.meta.env.VITE_SUPABASE_URL);
+const ENV_SUPABASE_KEY = cleanConfigValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
 // Support dynamic browser storage override if owner inputs custom credentials in Admin UI
 export function getResolvedSupabaseConfig(): { url: string; anonKey: string; isRealConfig: boolean } {
   try {
-    const customUrl = localStorage.getItem('fesline_custom_supabase_url');
-    const customKey = localStorage.getItem('fesline_custom_supabase_anon_key');
-    if (customUrl && customKey && customUrl.startsWith('https://')) {
-      return { url: customUrl.trim().replace(/\/+$/, ''), anonKey: customKey.trim(), isRealConfig: true };
+    const customUrl = normalizeValidSupabaseUrl(localStorage.getItem('fesline_custom_supabase_url'), false);
+    const customKey = cleanConfigValue(localStorage.getItem('fesline_custom_supabase_anon_key'));
+    if (customUrl && customKey) {
+      return { url: customUrl, anonKey: customKey, isRealConfig: true };
     }
   } catch {}
 
-  if (ENV_SUPABASE_URL && ENV_SUPABASE_KEY && ENV_SUPABASE_URL.startsWith('http')) {
-    return { url: ENV_SUPABASE_URL.replace(/\/+$/, ''), anonKey: ENV_SUPABASE_KEY, isRealConfig: true };
+  const envUrl = normalizeValidSupabaseUrl(ENV_SUPABASE_URL, true);
+  if (envUrl && ENV_SUPABASE_KEY) {
+    return { url: envUrl, anonKey: ENV_SUPABASE_KEY, isRealConfig: true };
   }
 
   // Default live project URL & publishable key for seamless Vercel and local operation
   return {
-    url: 'https://teszyojnwaedjvqaqake.supabase.co',
-    anonKey: 'sb_publishable_-XgRARzNT0COeyl9FE66Lw_-k6wMWex',
+    url: DEFAULT_SUPABASE_URL,
+    anonKey: DEFAULT_SUPABASE_ANON_KEY,
     isRealConfig: true,
   };
 }
@@ -33,6 +64,119 @@ export function getResolvedSupabaseConfig(): { url: string; anonKey: string; isR
 export function isSupabasePublishableKey(key?: string): boolean {
   const k = (key || '').trim();
   return k.startsWith('sb_publishable_') || k.startsWith('sb_secret_');
+}
+
+export interface StoredSupabaseSessionSnapshot {
+  user: any;
+  accessToken: string;
+  expiresAtMs: number;
+  isExpired: boolean;
+}
+
+function getSupabaseAuthStorageKeys(): string[] {
+  if (typeof window === 'undefined') return [];
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+        keys.push(k);
+      }
+    }
+  } catch {}
+  return keys;
+}
+
+function extractSessionObjectFromStorageValue(raw: string): any | null {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.access_token && typeof parsed.access_token === 'string') return parsed;
+    if (parsed.currentSession && typeof parsed.currentSession === 'object') return parsed.currentSession;
+    if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === 'string') {
+      return { access_token: parsed[0], refresh_token: parsed[1] };
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * Reads any cached Supabase session synchronously from localStorage with zero network calls.
+ * Used to open the owner Sign In modal instantaneously without waiting on slow token refreshes.
+ */
+export function readStoredSupabaseSessionSync(): StoredSupabaseSessionSnapshot | null {
+  const keys = getSupabaseAuthStorageKeys();
+  for (const key of keys) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const sessionObj = extractSessionObjectFromStorageValue(raw);
+      if (!sessionObj?.access_token) continue;
+      let expiresAtMs = 0;
+      if (typeof sessionObj.expires_at === 'number' && Number.isFinite(sessionObj.expires_at)) {
+        expiresAtMs = sessionObj.expires_at > 1e12 ? sessionObj.expires_at : sessionObj.expires_at * 1000;
+      } else if (typeof sessionObj.access_token === 'string') {
+        try {
+          const parts = sessionObj.access_token.split('.');
+          if (parts.length === 3) {
+            const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+            if (payload?.exp) expiresAtMs = Number(payload.exp) * 1000;
+          }
+        } catch {}
+      }
+      const isExpired = expiresAtMs > 0 ? expiresAtMs <= Date.now() : true;
+      return {
+        user: sessionObj.user || null,
+        accessToken: sessionObj.access_token,
+        expiresAtMs,
+        isExpired,
+      };
+    } catch {}
+  }
+  return null;
+}
+
+/**
+ * Removes corrupt or expired Supabase auth entries locally with zero network calls
+ * so signInWithPassword does not stall waiting on a doomed token refresh.
+ */
+export function clearExpiredLocalSupabaseSessionSync(): boolean {
+  let removed = false;
+  const keys = getSupabaseAuthStorageKeys();
+  for (const key of keys) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const sessionObj = extractSessionObjectFromStorageValue(raw);
+      if (!sessionObj?.access_token) {
+        window.localStorage.removeItem(key);
+        removed = true;
+        continue;
+      }
+      let expiresAtMs = 0;
+      if (typeof sessionObj.expires_at === 'number' && Number.isFinite(sessionObj.expires_at)) {
+        expiresAtMs = sessionObj.expires_at > 1e12 ? sessionObj.expires_at : sessionObj.expires_at * 1000;
+      } else {
+        try {
+          const parts = sessionObj.access_token.split('.');
+          if (parts.length === 3) {
+            const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+            if (payload?.exp) expiresAtMs = Number(payload.exp) * 1000;
+          }
+        } catch {}
+      }
+      if (expiresAtMs <= 0 || expiresAtMs <= Date.now()) {
+        window.localStorage.removeItem(key);
+        removed = true;
+      }
+    } catch {
+      try {
+        window.localStorage.removeItem(key);
+        removed = true;
+      } catch {}
+    }
+  }
+  return removed;
 }
 
 export function buildSupabaseStorageAuthHeaders(
@@ -59,16 +203,78 @@ function isTransientBrowserFetchFailure(err: unknown, callerAborted?: boolean): 
   const name = String((err as any)?.name || '');
   return (
     name === 'TypeError' ||
+    name === 'AbortError' ||
     msg.includes('failed to fetch') ||
     msg.includes('networkerror') ||
     msg.includes('network request failed') ||
     msg.includes('load failed') ||
     msg.includes('the internet connection appears to be offline') ||
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
     msg.includes('fetch')
   );
 }
 
 let supabaseRelayCooldownUntil = 0;
+let supabasePreferRelayUntil = 0;
+
+function createScopedFetchTimeout(
+  callerSignal: AbortSignal | null | undefined,
+  timeoutMs: number
+): { signal: AbortSignal; cleanup: () => void; didTimeout: () => boolean } {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onCallerAbort = () => {
+    try {
+      controller.abort((callerSignal as any)?.reason);
+    } catch {
+      controller.abort();
+    }
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      onCallerAbort();
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try {
+      controller.abort();
+    } catch {}
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (callerSignal) {
+        callerSignal.removeEventListener('abort', onCallerAbort);
+      }
+    },
+  };
+}
+
+function getRelayTargetForUrl(rawUrl: string): { relayUrl: string; isAuth: boolean } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    const isAuth = parsed.pathname.startsWith('/auth/v1/');
+    const isRest = parsed.pathname.startsWith('/rest/v1/');
+    if (parsed.hostname.endsWith('.supabase.co') && (isAuth || isRest)) {
+      return {
+        relayUrl: `/api/supabase-relay${parsed.pathname}${parsed.search}`,
+        isAuth,
+      };
+    }
+  } catch {}
+  return null;
+}
 
 async function resilientSupabaseFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const rawUrl =
@@ -78,79 +284,141 @@ async function resilientSupabaseFetch(input: RequestInfo | URL, init?: RequestIn
       ? input.toString()
       : input.url;
 
-  const attemptDirect = async (): Promise<Response> => {
-    if (typeof Request !== 'undefined' && input instanceof Request) {
-      return fetch(input.clone(), init);
+  const relayInfo = getRelayTargetForUrl(rawUrl);
+  const callerSignal = init?.signal;
+
+  const attemptDirect = async (): Promise<{ resp?: Response; err?: unknown; timedOut?: boolean }> => {
+    const timeoutMs = relayInfo ? (relayInfo.isAuth ? 8000 : 12000) : 0;
+    const scoped = timeoutMs > 0 ? createScopedFetchTimeout(callerSignal, timeoutMs) : null;
+    try {
+      const mergedInit = scoped ? { ...(init || {}), signal: scoped.signal } : init;
+      const resp =
+        typeof Request !== 'undefined' && input instanceof Request
+          ? await fetch(input.clone(), mergedInit)
+          : await fetch(input, mergedInit);
+      return { resp };
+    } catch (err) {
+      return { err, timedOut: Boolean(scoped?.didTimeout()) };
+    } finally {
+      scoped?.cleanup();
     }
-    return fetch(input, init);
   };
 
-  try {
-    return await attemptDirect();
-  } catch (firstErr) {
-    const callerAborted = Boolean(init?.signal?.aborted);
-    if (!isTransientBrowserFetchFailure(firstErr, callerAborted)) {
-      throw firstErr;
+  const attemptRelay = async (): Promise<Response | null> => {
+    if (!relayInfo || callerSignal?.aborted || Date.now() <= supabaseRelayCooldownUntil) {
+      return null;
     }
-
-    // Brief 220ms direct retry for transient mobile socket resets
-    await new Promise((r) => setTimeout(r, 220));
+    const timeoutMs = relayInfo.isAuth ? 12000 : 15000;
+    const scoped = createScopedFetchTimeout(callerSignal, timeoutMs);
     try {
-      return await attemptDirect();
-    } catch (retryErr) {
-      const canProbeRelay =
-        typeof window !== 'undefined' &&
-        !callerAborted &&
-        (typeof navigator === 'undefined' || navigator.onLine !== false) &&
-        Date.now() > supabaseRelayCooldownUntil;
-
-      if (canProbeRelay) {
-        try {
-          const parsed = new URL(rawUrl, window.location.origin);
-          if (
-            parsed.hostname.endsWith('.supabase.co') &&
-            (parsed.pathname.startsWith('/auth/v1/') || parsed.pathname.startsWith('/rest/v1/'))
-          ) {
-            const relayUrl = `/api/supabase-relay${parsed.pathname}${parsed.search}`;
-            const relayHeaders = new Headers(
-              init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined)
-            );
-            relayHeaders.delete('apikey');
-
-            let relayBody = init?.body;
-            if (
-              relayBody === undefined &&
-              typeof Request !== 'undefined' &&
-              input instanceof Request &&
-              input.method !== 'GET' &&
-              input.method !== 'HEAD'
-            ) {
-              relayBody = await input.clone().arrayBuffer();
-            }
-
-            const relayMethod =
-              init?.method || (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET');
-
-            const relayResp = await fetch(relayUrl, {
-              method: relayMethod,
-              headers: relayHeaders,
-              body: relayBody,
-              signal: init?.signal,
-            });
-            if (relayResp.status === 502 || relayResp.status === 503) {
-              supabaseRelayCooldownUntil = Date.now() + 60_000;
-            } else {
-              const ct = (relayResp.headers.get('content-type') || '').toLowerCase();
-              if (relayResp.status !== 404 || ct.includes('application/json')) {
-                return relayResp;
-              }
-            }
-          }
-        } catch {}
+      const relayHeaders = new Headers(
+        init?.headers || (typeof Request !== 'undefined' && input instanceof Request ? input.headers : undefined)
+      );
+      relayHeaders.delete('apikey');
+      const existingAuth = relayHeaders.get('authorization');
+      if (existingAuth) {
+        const token = existingAuth.replace(/^Bearer\s+/i, '').trim();
+        if (isSupabasePublishableKey(token)) {
+          relayHeaders.delete('authorization');
+        }
       }
-      throw retryErr;
+
+      let relayBody = init?.body;
+      if (
+        relayBody === undefined &&
+        typeof Request !== 'undefined' &&
+        input instanceof Request &&
+        input.method !== 'GET' &&
+        input.method !== 'HEAD'
+      ) {
+        relayBody = await input.clone().arrayBuffer();
+      }
+
+      const relayMethod =
+        init?.method || (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET');
+
+      const relayResp = await fetch(relayInfo.relayUrl, {
+        method: relayMethod,
+        headers: relayHeaders,
+        body: relayBody,
+        signal: scoped.signal,
+      });
+
+      if (relayResp.status === 502 || relayResp.status === 503) {
+        supabaseRelayCooldownUntil = Date.now() + 30_000;
+        supabasePreferRelayUntil = 0;
+        return null;
+      }
+
+      const ct = (relayResp.headers.get('content-type') || '').toLowerCase();
+      if (relayResp.status !== 404 || ct.includes('application/json')) {
+        supabasePreferRelayUntil = Date.now() + 5 * 60_000;
+        return relayResp;
+      }
+    } catch {
+      supabaseRelayCooldownUntil = Date.now() + 15_000;
+      supabasePreferRelayUntil = 0;
+    } finally {
+      scoped.cleanup();
+    }
+    return null;
+  };
+
+  // If the same-origin relay succeeded recently, prefer it directly so MFA steps do not stall again
+  if (
+    relayInfo &&
+    Date.now() < supabasePreferRelayUntil &&
+    Date.now() > supabaseRelayCooldownUntil &&
+    !callerSignal?.aborted
+  ) {
+    const preferredRelayResp = await attemptRelay();
+    if (preferredRelayResp) {
+      return preferredRelayResp;
     }
   }
+
+  const firstAttempt = await attemptDirect();
+  if (firstAttempt.resp) {
+    return firstAttempt.resp;
+  }
+
+  const firstErr = firstAttempt.err;
+  const callerAborted = Boolean(callerSignal?.aborted);
+  if (!isTransientBrowserFetchFailure(firstErr, callerAborted)) {
+    throw firstErr;
+  }
+
+  // If direct connection timed out, go straight to the same-origin relay instead of stalling again
+  if (firstAttempt.timedOut && relayInfo) {
+    const relayResp = await attemptRelay();
+    if (relayResp) return relayResp;
+    throw new TypeError('Failed to fetch');
+  }
+
+  // Brief 180ms direct retry for transient mobile socket resets
+  await new Promise((r) => setTimeout(r, 180));
+  const retryAttempt = await attemptDirect();
+  if (retryAttempt.resp) {
+    return retryAttempt.resp;
+  }
+
+  if (relayInfo && !callerSignal?.aborted) {
+    const canTryRelay =
+      relayInfo.isAuth ||
+      typeof navigator === 'undefined' ||
+      navigator.onLine !== false;
+    if (canTryRelay) {
+      const relayResp = await attemptRelay();
+      if (relayResp) {
+        return relayResp;
+      }
+    }
+  }
+
+  if (retryAttempt.timedOut) {
+    throw new TypeError('Failed to fetch');
+  }
+  throw retryAttempt.err ?? firstErr;
 }
 
 export const supabase: SupabaseClient = createClient(initialConfig.url, initialConfig.anonKey, {

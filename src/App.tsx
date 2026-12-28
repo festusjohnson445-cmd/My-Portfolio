@@ -645,7 +645,7 @@ export default function App() {
               onDoubleClick={() => {
                 window.dispatchEvent(new CustomEvent('open-owner-auth-modal'));
               }}
-              className="p-1 rounded text-slate-500 hover:text-slate-800 transition-colors cursor-pointer select-none inline-flex items-center"
+              className="p-1 rounded text-slate-500 hover:text-slate-800 transition-colors cursor-pointer select-none inline-flex items-center touch-manipulation"
               title="Double-click for Owner Portal"
               aria-label="Owner Access"
             >

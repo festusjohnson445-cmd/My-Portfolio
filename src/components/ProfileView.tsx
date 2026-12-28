@@ -102,6 +102,8 @@ import {
   withCacheBuster,
   isRealOwnerUser,
   getAuthenticatedBearerHeaders,
+  readStoredSupabaseSessionSync,
+  clearExpiredLocalSupabaseSessionSync,
 } from '../utils/supabase';
 import {
   AUTHORIZED_ADMIN_EMAIL,
@@ -557,6 +559,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showRecoveryGuide, setShowRecoveryGuide] = useState(false);
   const [isAtsPreviewModalOpen, setIsAtsPreviewModalOpen] = useState(false);
+  const authModalOpenRef = useRef(false);
+  const authOpenSeqRef = useRef(0);
+
+  useEffect(() => {
+    authModalOpenRef.current = isAuthModalOpen;
+  }, [isAuthModalOpen]);
 
   useEffect(() => {
     setIsOwnerAuthenticated(syncIsOwner);
@@ -578,8 +586,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const resetAuthModalState = async (signOutPendingAal1 = false) => {
+    authOpenSeqRef.current += 1;
     const pendingFactorId = authStep === 'mfa_enroll' ? enrollmentData?.factorId : null;
     wipeEnrollmentMemory();
+    authModalOpenRef.current = false;
     setIsAuthModalOpen(false);
     setAuthError(null);
     setRecoveryNotice(null);
@@ -633,38 +643,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   // Listen for double-click lock event & Supabase PASSWORD_RECOVERY event
   useEffect(() => {
-    const handleOpenAuth = async () => {
+    const handleOpenAuth = () => {
+      const seq = ++authOpenSeqRef.current;
       setAuthError(null);
       setRecoveryNotice(null);
       setAuthPin('');
       setMfaCode('');
       setShowRecoveryGuide(false);
 
-      // If user already has an AAL2 session or an AAL1 session waiting on MFA, handle cleanly
-      try {
-        const { data } = await supabase.auth.getSession();
-        const user = data?.session?.user;
-        if (user && isRealOwnerUser(user)) {
-          const live = await verifyLiveAdminAal2();
-          if (live.ok && live.user) {
-            setAuthenticatedUid(live.user.id);
-            syncSetOwner(true, live.user.id);
-            setIsOwnerAuthenticated(true);
-            showNotification('Chief Admin AAL2 session is already active.');
-            return;
-          }
-          try {
-            await routeAuthenticatedUserToMfaStep(user.email || AUTHORIZED_ADMIN_EMAIL);
-            setIsAuthModalOpen(true);
-            return;
-          } catch (mfaRouteErr: any) {
-            setAuthError(
-              mfaRouteErr?.message || 'Unable to load 2FA verification step. Please sign in again.'
-            );
-          }
-        }
-      } catch {}
-
+      // Synchronously pre-fill remembered authorized owner email
       try {
         const rememberedEmail = localStorage.getItem('fesline_owner_supabase_email') || '';
         if (rememberedEmail && isAuthorizedAdminEmail(rememberedEmail)) {
@@ -672,11 +659,49 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         }
       } catch {}
 
+      // Open the modal IMMEDIATELY with zero network latency
       setAuthStep('credentials');
+      authModalOpenRef.current = true;
       setIsAuthModalOpen(true);
+
+      // Check localStorage synchronously; only probe live MFA/AAL2 in background if an unexpired owner session exists
+      const stored = readStoredSupabaseSessionSync();
+      if (!stored || stored.isExpired || !isRealOwnerUser(stored.user)) {
+        return;
+      }
+
+      void (async () => {
+        try {
+          const live = await verifyLiveAdminAal2();
+          if (authOpenSeqRef.current !== seq || !authModalOpenRef.current) return;
+          if (live.ok && live.user) {
+            authModalOpenRef.current = false;
+            setIsAuthModalOpen(false);
+            setAuthenticatedUid(live.user.id);
+            syncSetOwner(true, live.user.id);
+            setIsOwnerAuthenticated(true);
+            showNotification('Chief Admin AAL2 session is already active.');
+            return;
+          }
+          if (live.user && isRealOwnerUser(live.user) && !live.transientError) {
+            try {
+              await routeAuthenticatedUserToMfaStep(live.user.email || stored.user?.email || AUTHORIZED_ADMIN_EMAIL);
+            } catch (mfaRouteErr: any) {
+              if (authOpenSeqRef.current !== seq || !authModalOpenRef.current) return;
+              setAuthError(
+                formatAuthErrorMessage(
+                  mfaRouteErr,
+                  'Unable to load 2FA verification step. Please sign in again.'
+                )
+              );
+            }
+          }
+        } catch {}
+      })();
     };
 
     const handleOpenRecovery = () => {
+      authOpenSeqRef.current += 1;
       setAuthError(null);
       setRecoveryNotice(
         'Enter your new administrator password below. Once updated, you will still need to complete your 6-digit TOTP authenticator check.'
@@ -684,6 +709,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setNewPassword('');
       setConfirmPassword('');
       setAuthStep('recovery_reset');
+      authModalOpenRef.current = true;
       setIsAuthModalOpen(true);
     };
 
@@ -743,10 +769,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         return;
       }
 
-      const { data: existingSess } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      if (existingSess?.session && (!existingSess.session.expires_at || existingSess.session.expires_at * 1000 <= Date.now())) {
-        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-      }
+      authOpenSeqRef.current += 1;
+      clearExpiredLocalSupabaseSessionSync();
 
       const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,

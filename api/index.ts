@@ -30,6 +30,27 @@ function getHeaderString(value: unknown): string {
 }
 
 function restoreIncomingUrl(req: any): string {
+  // 1. Prefer explicit rewrite capture param (__vercel_path) so /api/* and /sitemap.xml always keep exact path + query
+  try {
+    const rawUrl = String(req.url || '/');
+    const qIdx = rawUrl.indexOf('?');
+    if (qIdx >= 0) {
+      const params = new URLSearchParams(rawUrl.slice(qIdx + 1));
+      const capturedPath = (params.get('__vercel_path') || '').trim();
+      if (capturedPath && capturedPath.startsWith('/')) {
+        params.delete('__vercel_path');
+        const remainingQuery = params.toString();
+        const rebuilt = remainingQuery ? `${capturedPath}?${remainingQuery}` : capturedPath;
+        req.url = rebuilt;
+        req.originalUrl = rebuilt;
+        return rebuilt;
+      }
+    }
+  } catch {
+    // Fall through to header checks
+  }
+
+  // 2. Fallback to Vercel forwarding headers
   const candidates = [
     getHeaderString(req.headers?.['x-vercel-original-url']),
     getHeaderString(req.headers?.['x-forwarded-uri']),

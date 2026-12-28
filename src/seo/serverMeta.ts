@@ -21,20 +21,28 @@ const projectMetaCache = new Map<string, CacheEntry<any>>();
 const articleMetaCache = new Map<string, CacheEntry<any>>();
 const META_CACHE_TTL_MS = 30_000;
 
+function cleanEnvStr(raw?: string): string {
+  let s = String(raw || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
 function getServerSupabaseConfig() {
-  const url = (
-    process.env.VITE_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    DEFAULT_SUPABASE_URL
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const anonKey = (
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    DEFAULT_SUPABASE_ANON_KEY
-  ).trim();
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const candidateUrl = cleanEnvStr(
+    process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL
+  ).replace(/\/+$/, '');
+  let url = DEFAULT_SUPABASE_URL;
+  try {
+    if (candidateUrl && new URL(candidateUrl).protocol === 'https:') {
+      url = candidateUrl;
+    }
+  } catch {}
+  const anonKey =
+    cleanEnvStr(process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY) ||
+    DEFAULT_SUPABASE_ANON_KEY;
+  const serviceKey = cleanEnvStr(process.env.SUPABASE_SERVICE_ROLE_KEY);
   return { url, anonKey, serviceKey };
 }
 

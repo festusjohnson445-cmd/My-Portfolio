@@ -78,7 +78,7 @@ export function formatAuthErrorMessage(
   fallback = 'Authentication failed. Please check your credentials and try again.'
 ): string {
   if (isTransientAuthNetworkError(errOrMsg)) {
-    return 'Unable to reach the authentication server. Please check your internet connection or disable any VPN/ad-blocker and try again.';
+    return 'Unable to reach the authentication server. Please check your internet connection, disable any VPN/ad-blocker, and confirm your Supabase project is active (not paused) in the Supabase Dashboard.';
   }
   const msg = String(
     typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg as any)?.message || ''
@@ -515,6 +515,23 @@ export async function unenrollAdminFactor(
   return { ok: true };
 }
 
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  timeoutMs = 4000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Server-backed rate limit inspection for login, MFA verification, and recovery actions.
  */
@@ -525,10 +542,14 @@ export async function checkAdminAuthRateLimit(
   try {
     const params = new URLSearchParams({ action });
     if (email) params.set('email', email.trim().toLowerCase());
-    const resp = await fetch(`/api/admin/auth/status?${params.toString()}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
+    const resp = await fetchWithTimeout(
+      `/api/admin/auth/status?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      },
+      4000
+    );
     const json = await resp.json().catch(() => null);
     if (resp.status === 429 && json) {
       return {
@@ -562,18 +583,22 @@ export async function recordAdminAuthAttempt(params: {
 }): Promise<AuthRateLimitStatus> {
   try {
     const authHeaders = params.success ? await getAuthenticatedBearerHeaders() : {};
-    const resp = await fetch('/api/admin/auth/attempt', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authHeaders,
+    const resp = await fetchWithTimeout(
+      '/api/admin/auth/attempt',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders,
+        },
+        body: JSON.stringify({
+          action: params.action,
+          success: params.success,
+          email: params.email?.trim().toLowerCase() || undefined,
+        }),
       },
-      body: JSON.stringify({
-        action: params.action,
-        success: params.success,
-        email: params.email?.trim().toLowerCase() || undefined,
-      }),
-    });
+      4000
+    );
     const json = await resp.json().catch(() => null);
     if (json) {
       return {

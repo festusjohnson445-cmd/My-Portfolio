@@ -70,6 +70,35 @@ if (process.env.VERCEL !== '1') {
 app.use(express.json({ limit: '300mb' }));
 app.use(express.urlencoded({ extended: true, limit: '300mb' }));
 
+function cleanServerEnvValue(raw?: string): string {
+  let s = String(raw || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function getTrustedServerSupabaseConfig() {
+  const candidateUrl = cleanServerEnvValue(
+    process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL
+  ).replace(/\/+$/, '');
+  let supabaseUrl = MEDIA_RELAY_DEFAULT_URL;
+  try {
+    if (candidateUrl && new URL(candidateUrl).protocol === 'https:') {
+      supabaseUrl = candidateUrl;
+    }
+  } catch {}
+  const anonKey =
+    cleanServerEnvValue(process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY) ||
+    MEDIA_RELAY_DEFAULT_ANON_KEY;
+  return { supabaseUrl, anonKey };
+}
+
+function isSupabasePublishableKeyLocal(key?: string): boolean {
+  const k = (key || '').trim();
+  return k.startsWith('sb_publishable_') || k.startsWith('sb_secret_');
+}
+
 // =================================================================
 // 0a. SAME-ORIGIN SUPABASE AUTH & REST RELAY (NON-SSRF)
 // =================================================================
@@ -90,19 +119,7 @@ app.all('/api/supabase-relay/*', async (req, res) => {
       return res.status(400).json({ error: 'invalid_relay_path', message: 'Invalid Supabase relay path.' });
     }
 
-    const baseUrl = (
-      process.env.VITE_SUPABASE_URL ||
-      process.env.SUPABASE_URL ||
-      MEDIA_RELAY_DEFAULT_URL
-    )
-      .trim()
-      .replace(/\/+$/, '');
-    const trustedAnonKey = (
-      process.env.VITE_SUPABASE_ANON_KEY ||
-      process.env.SUPABASE_ANON_KEY ||
-      MEDIA_RELAY_DEFAULT_ANON_KEY
-    ).trim();
-
+    const { supabaseUrl: baseUrl, anonKey: trustedAnonKey } = getTrustedServerSupabaseConfig();
     const baseOrigin = new URL(baseUrl).origin;
     const rawQueryIdx = (req.originalUrl || req.url || '').indexOf('?');
     const querySuffix = rawQueryIdx >= 0 ? (req.originalUrl || req.url).slice(rawQueryIdx) : '';
@@ -126,6 +143,11 @@ app.all('/api/supabase-relay/*', async (req, res) => {
     for (const h of forwardList) {
       const val = req.headers[h];
       if (typeof val === 'string' && val.trim()) {
+        // Never forward publishable/secret API keys as Bearer JWTs — keep real user JWTs (eyJ...) intact
+        if (h === 'authorization') {
+          const token = val.replace(/^Bearer\s+/i, '').trim();
+          if (isSupabasePublishableKeyLocal(token)) continue;
+        }
         forwardHeaders[h] = val;
       }
     }
@@ -160,31 +182,33 @@ app.all('/api/supabase-relay/*', async (req, res) => {
       signal: AbortSignal.timeout(15000),
     });
 
-    const respBuf = Buffer.from(await upstream.arrayBuffer());
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     const respCt = upstream.headers.get('content-type');
     if (respCt) res.setHeader('Content-Type', respCt);
     const contentRange = upstream.headers.get('content-range');
     if (contentRange) res.setHeader('Content-Range', contentRange);
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+    if (upstream.status === 204 || upstream.status === 304) {
+      return res.status(upstream.status).end();
+    }
+
+    const respBuf = Buffer.from(await upstream.arrayBuffer());
     return res.status(upstream.status).send(respBuf);
   } catch (err: any) {
     const msg = String(err?.message || err || 'Unable to reach Supabase service via relay.');
+    const causeCode = String(err?.cause?.code || '');
     const isNetworkDrop =
-      /fetch failed|cancelled|econnreset|enotfound|enetunreach|timeout|aborted/i.test(msg);
+      /fetch failed|cancelled|econnreset|enotfound|enetunreach|timeout|aborted/i.test(`${msg} ${causeCode}`);
     if (!isNetworkDrop) {
       console.warn('[Supabase Relay Note]:', msg);
     }
     return res.status(503).json({
       error: 'relay_upstream_unavailable',
+      cause: causeCode || 'network',
       message: msg,
     });
   }
 });
-
-function isSupabasePublishableKeyLocal(key?: string): boolean {
-  const k = (key || '').trim();
-  return k.startsWith('sb_publishable_') || k.startsWith('sb_secret_');
-}
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
@@ -377,15 +401,7 @@ async function verifyAdminBearerRequest(
     };
   }
 
-  const supabaseUrl = (
-    process.env.VITE_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    MEDIA_RELAY_DEFAULT_URL
-  ).replace(/\/+$/, '');
-  const anonKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    MEDIA_RELAY_DEFAULT_ANON_KEY;
+  const { supabaseUrl, anonKey } = getTrustedServerSupabaseConfig();
 
   try {
     const resp = await fetch(`${supabaseUrl}/auth/v1/user`, {
@@ -1239,11 +1255,7 @@ app.get('/api/documents/proxy', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Only HTTPS document URLs are permitted.' });
     }
 
-    const configuredSupaUrl = (
-      process.env.VITE_SUPABASE_URL ||
-      process.env.SUPABASE_URL ||
-      MEDIA_RELAY_DEFAULT_URL
-    ).replace(/\/+$/, '');
+    const { supabaseUrl: configuredSupaUrl } = getTrustedServerSupabaseConfig();
     const allowedHosts = new Set<string>([
       'teszyojnwaedjvqaqake.supabase.co',
       'firebasestorage.googleapis.com',
@@ -1382,15 +1394,7 @@ async function verifyAuthenticatedSupabaseUser(req: express.Request): Promise<
     return { ok: false, status: 401, message: 'Invalid or expired session token.' };
   }
 
-  const supabaseUrl = (
-    process.env.VITE_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    MEDIA_RELAY_DEFAULT_URL
-  ).replace(/\/+$/, '');
-  const anonKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    MEDIA_RELAY_DEFAULT_ANON_KEY;
+  const { supabaseUrl, anonKey } = getTrustedServerSupabaseConfig();
 
   try {
     const resp = await fetch(`${supabaseUrl}/auth/v1/user`, {
@@ -1770,25 +1774,22 @@ function runMulterSingle(
 }
 
 function resolveSupabaseHeaders(req: express.Request) {
-  const supabaseUrl = (
-    process.env.VITE_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    DEFAULT_SUPABASE_URL
-  ).replace(/\/+$/, '');
-
-  const anonKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    DEFAULT_SUPABASE_ANON_KEY;
+  const { supabaseUrl, anonKey } = getTrustedServerSupabaseConfig();
 
   const incomingAuth = req.headers.authorization;
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  const authHeader =
+  const serviceRoleKey = cleanServerEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const incomingToken =
     incomingAuth && incomingAuth.startsWith('Bearer ')
-      ? incomingAuth
-      : serviceRoleKey
+      ? incomingAuth.slice(7).trim()
+      : '';
+  const authHeader =
+    incomingToken && !isSupabasePublishableKeyLocal(incomingToken)
+      ? `Bearer ${incomingToken}`
+      : serviceRoleKey && !isSupabasePublishableKeyLocal(serviceRoleKey)
       ? `Bearer ${serviceRoleKey}`
-      : `Bearer ${anonKey}`;
+      : !isSupabasePublishableKeyLocal(anonKey)
+      ? `Bearer ${anonKey}`
+      : '';
 
   return { supabaseUrl, anonKey, authHeader, serviceRoleKey };
 }
