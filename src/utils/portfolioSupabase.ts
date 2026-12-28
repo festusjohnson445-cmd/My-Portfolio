@@ -2230,6 +2230,37 @@ function deduplicateProjectsList(list: PortfolioProject[]): PortfolioProject[] {
   return out;
 }
 
+function normalizeMediaAssetItem(raw: any): MediaAssetItem {
+  if (!raw || typeof raw !== 'object') {
+    const strUrl = typeof raw === 'string' ? normalizePermanentSupabaseUrl(raw) : '';
+    return { title: '', url: strUrl };
+  }
+  const normalizedUrl = normalizePermanentSupabaseUrl(raw.url || raw.publicUrl || '');
+  const normalizedAvif = raw.avifUrl ? normalizePermanentSupabaseUrl(raw.avifUrl) : undefined;
+  const normalizedWebp = raw.webpUrl ? normalizePermanentSupabaseUrl(raw.webpUrl) : undefined;
+  const normalizedJpeg = raw.jpegUrl ? normalizePermanentSupabaseUrl(raw.jpegUrl) : undefined;
+  const normalizedMobile = raw.mobileUrl ? normalizePermanentSupabaseUrl(raw.mobileUrl) : undefined;
+  const normalizedPoster = raw.posterUrl ? normalizePermanentSupabaseUrl(raw.posterUrl) : undefined;
+  const normalizedVtt = raw.vttThumbnailsUrl ? normalizePermanentSupabaseUrl(raw.vttThumbnailsUrl) : undefined;
+  const normalizedSub = raw.subtitleUrl ? normalizePermanentSupabaseUrl(raw.subtitleUrl) : undefined;
+  return {
+    ...raw,
+    url: normalizedUrl,
+    ...(normalizedAvif ? { avifUrl: normalizedAvif } : {}),
+    ...(normalizedWebp ? { webpUrl: normalizedWebp } : {}),
+    ...(normalizedJpeg ? { jpegUrl: normalizedJpeg } : {}),
+    ...(normalizedMobile ? { mobileUrl: normalizedMobile } : {}),
+    ...(normalizedPoster ? { posterUrl: normalizedPoster } : {}),
+    ...(normalizedVtt ? { vttThumbnailsUrl: normalizedVtt } : {}),
+    ...(normalizedSub ? { subtitleUrl: normalizedSub } : {}),
+  };
+}
+
+function coerceMediaArray(raw: unknown): MediaAssetItem[] {
+  const arr = safeParseJsonArray(raw);
+  return arr.filter(Boolean).map(normalizeMediaAssetItem);
+}
+
 function mapDbRowToProject(row: any): PortfolioProject {
   const rawSpecs = Array.isArray(row.specifications) ? row.specifications : [];
   const hiddenInscr = rawSpecs.find((s: any) => s?.label === '__hero_inscription__');
@@ -2245,12 +2276,12 @@ function mapDbRowToProject(row: any): PortfolioProject {
     row.form_format === 'showcase' || hiddenFormFormat?.value === 'showcase'
       ? 'showcase'
       : 'general';
-  const resolvedShowcasePdfs = Array.isArray(row.showcase_pdfs)
-    ? row.showcase_pdfs
-    : safeParseJsonArray(hiddenShowcasePdfs?.value);
-  const resolvedShowcaseImages = Array.isArray(row.showcase_images)
-    ? row.showcase_images
-    : safeParseJsonArray(hiddenShowcaseImages?.value);
+  const resolvedShowcasePdfs = coerceMediaArray(
+    Array.isArray(row.showcase_pdfs) ? row.showcase_pdfs : hiddenShowcasePdfs?.value
+  );
+  const resolvedShowcaseImages = coerceMediaArray(
+    Array.isArray(row.showcase_images) ? row.showcase_images : hiddenShowcaseImages?.value
+  );
 
   return {
     id: row.id,
@@ -2266,28 +2297,18 @@ function mapDbRowToProject(row: any): PortfolioProject {
     objectives: row.objectives || '',
     methodology: row.methodology || '',
     specifications: cleanSpecs,
-    cadDrawings: Array.isArray(row.cad_drawings) ? row.cad_drawings : [],
+    cadDrawings: coerceMediaArray(row.cad_drawings),
     isCadProject: Boolean(row.is_cad_project),
     cadModelType: row.cad_model_type || '',
     thumbnailUrl: normalizePermanentSupabaseUrl(row.thumbnail_url || ''),
-    images: (Array.isArray(row.images) ? row.images : []).map((img: any) =>
-      img && typeof img === 'object' ? { ...img, url: normalizePermanentSupabaseUrl(img.url) } : img
-    ),
-    videos: (Array.isArray(row.videos) ? row.videos : []).map((vid: any) =>
-      vid && typeof vid === 'object' ? { ...vid, url: normalizePermanentSupabaseUrl(vid.url) } : vid
-    ),
-    showcasePdfs: resolvedShowcasePdfs.map((pdf: any) =>
-      pdf && typeof pdf === 'object' ? { ...pdf, url: normalizePermanentSupabaseUrl(pdf.url) } : pdf
-    ),
-    showcaseImages: resolvedShowcaseImages.map((img: any) =>
-      img && typeof img === 'object' ? { ...img, url: normalizePermanentSupabaseUrl(img.url) } : img
-    ),
+    images: coerceMediaArray(row.images),
+    videos: coerceMediaArray(row.videos),
+    showcasePdfs: resolvedShowcasePdfs,
+    showcaseImages: resolvedShowcaseImages,
     toolsUsed: Array.isArray(row.tools_used) ? row.tools_used : [],
     results: row.results || '',
     demoLinks: Array.isArray(row.demo_links) ? row.demo_links : [],
-    documents: (Array.isArray(row.documents) ? row.documents : []).map((doc: any) =>
-      doc && typeof doc === 'object' ? { ...doc, url: normalizePermanentSupabaseUrl(doc.url) } : doc
-    ),
+    documents: coerceMediaArray(row.documents),
     isFeatured: Boolean(row.is_featured),
     status: (row.status as PortfolioProject['status']) || 'published',
     sortOrder: typeof row.sort_order === 'number' ? row.sort_order : 0,
@@ -2632,63 +2653,22 @@ export function subscribeToProjectsRealtime(
   includeAllForOwner: boolean,
   onProjectsUpdated: (list: PortfolioProject[]) => void
 ): () => void {
-  let active = true;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  const refreshProjects = async () => {
-    if (!active) return;
-    const fresh = await fetchProjectsFromSupabase(includeAllForOwner, true);
-    if (active) onProjectsUpdated(fresh);
-  };
-  const scheduleRefresh = (delayMs = 250) => {
-    if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      void refreshProjects();
-    }, delayMs);
-  };
-  const onVisible = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      scheduleRefresh(200);
-    }
-  };
-  const onOnline = () => scheduleRefresh(200);
-  if (typeof window !== 'undefined') {
-    window.addEventListener('online', onOnline);
-    document.addEventListener('visibilitychange', onVisible);
-  }
-  let hasSubscribedOnce = false;
   try {
     const channel = supabase
-      .channel(`public:projects_realtime_${Date.now()}`)
+      .channel('public:projects_realtime_changes')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'projects' },
-        () => scheduleRefresh(150)
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          if (hasSubscribedOnce) scheduleRefresh(150);
-          hasSubscribedOnce = true;
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          scheduleRefresh(2000);
+        async () => {
+          const fresh = await fetchProjectsFromSupabase(includeAllForOwner, true);
+          onProjectsUpdated(fresh);
         }
-      });
+      )
+      .subscribe();
     return () => {
-      active = false;
-      if (retryTimer) clearTimeout(retryTimer);
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('online', onOnline);
-        document.removeEventListener('visibilitychange', onVisible);
-      }
-      supabase.removeChannel(channel).catch(() => {});
+      supabase.removeChannel(channel);
     };
   } catch {
-    active = false;
-    if (retryTimer) clearTimeout(retryTimer);
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('online', onOnline);
-      document.removeEventListener('visibilitychange', onVisible);
-    }
     return () => {};
   }
 }
@@ -2698,8 +2678,13 @@ export function subscribeToProjectsRealtime(
 // ============================================================================
 
 function mapDbRowToArticle(row: any): PortfolioArticle {
-  const heroMediaObj: ArticleHeroMedia =
+  const rawHeroObj: ArticleHeroMedia =
     row.hero_media && typeof row.hero_media === 'object' ? row.hero_media : { type: 'none' };
+  const heroMediaObj: ArticleHeroMedia = {
+    ...rawHeroObj,
+    ...(rawHeroObj.url ? { url: normalizePermanentSupabaseUrl(rawHeroObj.url) } : {}),
+    ...(rawHeroObj.posterUrl ? { posterUrl: normalizePermanentSupabaseUrl(rawHeroObj.posterUrl) } : {}),
+  };
   const resolvedInscription =
     (typeof row.hero_inscription === 'string' && row.hero_inscription) ||
     heroMediaObj.inscription ||
@@ -2719,27 +2704,17 @@ function mapDbRowToArticle(row: any): PortfolioArticle {
     authorName: row.author_name || 'Contributor',
     isAdminAuthor: Boolean(row.is_admin_author),
     thumbnailUrl: normalizePermanentSupabaseUrl(row.thumbnail_url || ''),
-    heroMedia: heroMediaObj.url
-      ? { ...heroMediaObj, url: normalizePermanentSupabaseUrl(heroMediaObj.url) }
-      : heroMediaObj,
+    heroMedia: heroMediaObj,
     heroInscription: resolvedInscription,
     tldr: row.tldr || '',
     toc: Array.isArray(row.toc) ? row.toc : [],
-    images: (Array.isArray(row.images) ? row.images : []).map((img: any) =>
-      img && typeof img === 'object' ? { ...img, url: normalizePermanentSupabaseUrl(img.url) } : img
-    ),
-    videos: (Array.isArray(row.videos) ? row.videos : []).map((vid: any) =>
-      vid && typeof vid === 'object' ? { ...vid, url: normalizePermanentSupabaseUrl(vid.url) } : vid
-    ),
-    diagrams: (Array.isArray(row.diagrams) ? row.diagrams : []).map((d: any) =>
-      d && typeof d === 'object' ? { ...d, url: normalizePermanentSupabaseUrl(d.url) } : d
-    ),
+    images: coerceMediaArray(row.images),
+    videos: coerceMediaArray(row.videos),
+    diagrams: coerceMediaArray(row.diagrams),
     codeBlocks: Array.isArray(row.code_blocks) ? row.code_blocks : [],
     chartData: Array.isArray(row.chart_data) ? row.chart_data : [],
     bomItems: Array.isArray(row.bom_items) ? row.bom_items : [],
-    attachments: (Array.isArray(row.attachments) ? row.attachments : []).map((att: any) =>
-      att && typeof att === 'object' ? { ...att, url: normalizePermanentSupabaseUrl(att.url) } : att
-    ),
+    attachments: coerceMediaArray(row.attachments),
     tags: Array.isArray(row.tags) ? row.tags : [],
     likesCount: typeof row.likes_count === 'number' ? row.likes_count : 0,
     viewsCount: typeof row.views_count === 'number' ? row.views_count : 0,
@@ -3097,63 +3072,22 @@ export function subscribeToArticlesRealtime(
   includeAllForOwner: boolean,
   onArticlesUpdated: (list: PortfolioArticle[]) => void
 ): () => void {
-  let active = true;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  const refreshArticles = async () => {
-    if (!active) return;
-    const fresh = await fetchArticlesFromSupabase(includeAllForOwner, true);
-    if (active) onArticlesUpdated(fresh);
-  };
-  const scheduleRefresh = (delayMs = 250) => {
-    if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      void refreshArticles();
-    }, delayMs);
-  };
-  const onVisible = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      scheduleRefresh(200);
-    }
-  };
-  const onOnline = () => scheduleRefresh(200);
-  if (typeof window !== 'undefined') {
-    window.addEventListener('online', onOnline);
-    document.addEventListener('visibilitychange', onVisible);
-  }
-  let hasSubscribedOnce = false;
   try {
     const channel = supabase
-      .channel(`public:articles_realtime_${Date.now()}`)
+      .channel('public:articles_realtime_changes')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'articles' },
-        () => scheduleRefresh(150)
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          if (hasSubscribedOnce) scheduleRefresh(150);
-          hasSubscribedOnce = true;
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-          scheduleRefresh(2000);
+        async () => {
+          const fresh = await fetchArticlesFromSupabase(includeAllForOwner, true);
+          onArticlesUpdated(fresh);
         }
-      });
+      )
+      .subscribe();
     return () => {
-      active = false;
-      if (retryTimer) clearTimeout(retryTimer);
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('online', onOnline);
-        document.removeEventListener('visibilitychange', onVisible);
-      }
-      supabase.removeChannel(channel).catch(() => {});
+      supabase.removeChannel(channel);
     };
   } catch {
-    active = false;
-    if (retryTimer) clearTimeout(retryTimer);
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('online', onOnline);
-      document.removeEventListener('visibilitychange', onVisible);
-    }
     return () => {};
   }
 }
@@ -4016,6 +3950,16 @@ export function useWebsiteSettingsSync(): WebsiteSettings {
     };
     window.addEventListener(EVENT_WEBSITE_SETTINGS_UPDATED, onLocalUpdate);
 
+    let lastWakeRefreshAt = 0;
+    const handleWakeSync = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (Date.now() - lastWakeRefreshAt < 20_000) return;
+      lastWakeRefreshAt = Date.now();
+      fetchWebsiteSettingsFromSupabase(true).then(setSettings).catch(() => {});
+    };
+    window.addEventListener('online', handleWakeSync);
+    document.addEventListener('visibilitychange', handleWakeSync);
+
     websiteSettingsSubscribers += 1;
     if (!sharedWebsiteSettingsChannel) {
       try {
@@ -4049,6 +3993,8 @@ export function useWebsiteSettingsSync(): WebsiteSettings {
 
     return () => {
       window.removeEventListener(EVENT_WEBSITE_SETTINGS_UPDATED, onLocalUpdate);
+      window.removeEventListener('online', handleWakeSync);
+      document.removeEventListener('visibilitychange', handleWakeSync);
       websiteSettingsSubscribers = Math.max(0, websiteSettingsSubscribers - 1);
       if (websiteSettingsSubscribers === 0 && sharedWebsiteSettingsChannel) {
         const ch = sharedWebsiteSettingsChannel;
@@ -4136,36 +4082,49 @@ export async function listBucketMediaFiles(
   const runFetch = (async () => {
     try {
       const results: BucketFileItem[] = [];
-      const [{ data: rootItems, error }, assetRecords] = await Promise.all([
-        supabase.storage
+      let storageClient = supabase;
+      let [{ data: rootItems, error }, assetRecords] = await Promise.all([
+        storageClient.storage
           .from(bucket)
           .list('', { limit: 200, sortBy: { column: 'created_at', order: 'desc' } }),
         fetchMediaAssetsFromSupabase(bucket, forceRefresh).catch(() => []),
       ]);
+      if (error || !Array.isArray(rootItems)) {
+        const retry = await publicAnonSupabase.storage
+          .from(bucket)
+          .list('', { limit: 200, sortBy: { column: 'created_at', order: 'desc' } });
+        if (!retry.error && Array.isArray(retry.data)) {
+          storageClient = publicAnonSupabase;
+          rootItems = retry.data;
+          error = null;
+        }
+      }
       if (error || !Array.isArray(rootItems)) return getCachedBucketMediaFiles(bucket);
 
     const metaByKey = new Map<string, MediaAssetRecord>();
     for (const rec of assetRecords) {
-      if (rec.primaryUrl) metaByKey.set(rec.primaryUrl, rec);
+      if (rec.primaryUrl) metaByKey.set(normalizePermanentSupabaseUrl(rec.primaryUrl), rec);
       if (rec.storagePath) metaByKey.set(rec.storagePath, rec);
     }
 
     const attachOptimizationMeta = (item: BucketFileItem): BucketFileItem => {
-      const rec = metaByKey.get(item.publicUrl) || metaByKey.get(item.path);
-      if (!rec) return item;
+      const normUrl = normalizePermanentSupabaseUrl(item.publicUrl);
+      const rec = metaByKey.get(normUrl) || metaByKey.get(item.path);
+      if (!rec) return { ...item, publicUrl: normUrl };
       return {
         ...item,
-        avifUrl: rec.avifUrl,
-        webpUrl: rec.webpUrl,
-        jpegUrl: rec.jpegUrl,
-        mobileUrl: rec.mobileUrl,
-        responsiveUrl: rec.mobileUrl,
-        posterUrl: rec.posterUrl,
-        vttThumbnailsUrl: rec.vttThumbnailsUrl,
+        publicUrl: normUrl,
+        avifUrl: rec.avifUrl ? normalizePermanentSupabaseUrl(rec.avifUrl) : undefined,
+        webpUrl: rec.webpUrl ? normalizePermanentSupabaseUrl(rec.webpUrl) : undefined,
+        jpegUrl: rec.jpegUrl ? normalizePermanentSupabaseUrl(rec.jpegUrl) : undefined,
+        mobileUrl: rec.mobileUrl ? normalizePermanentSupabaseUrl(rec.mobileUrl) : undefined,
+        responsiveUrl: rec.mobileUrl ? normalizePermanentSupabaseUrl(rec.mobileUrl) : undefined,
+        posterUrl: rec.posterUrl ? normalizePermanentSupabaseUrl(rec.posterUrl) : undefined,
+        vttThumbnailsUrl: rec.vttThumbnailsUrl ? normalizePermanentSupabaseUrl(rec.vttThumbnailsUrl) : undefined,
         av1Urls: rec.av1Urls,
         h264Urls: rec.h264Urls,
-        fallbackVideoUrl: rec.h264Urls?.['1080p'] || rec.h264Urls?.['720p'],
-        hdVideoUrl: rec.av1Urls?.['1080p'] || rec.h264Urls?.['1080p'],
+        fallbackVideoUrl: normalizePermanentSupabaseUrl(rec.h264Urls?.['1080p'] || rec.h264Urls?.['720p'] || ''),
+        hdVideoUrl: normalizePermanentSupabaseUrl(rec.av1Urls?.['1080p'] || rec.h264Urls?.['1080p'] || ''),
         format: rec.format,
         optimizedResolution: rec.resolution,
         originalBytes: rec.originalBytes,
@@ -4184,14 +4143,14 @@ export async function listBucketMediaFiles(
         folderNames.push(item.name);
       } else {
         if (isInternalSidecarFile(item.name)) continue;
-        const { data: pub } = supabase.storage.from(bucket).getPublicUrl(item.name);
+        const { data: pub } = storageClient.storage.from(bucket).getPublicUrl(item.name);
         const mimeType = (item.metadata as any)?.mimetype;
         results.push(
           attachOptimizationMeta({
             bucket,
             name: item.name,
             path: item.name,
-            publicUrl: pub?.publicUrl || '',
+            publicUrl: normalizePermanentSupabaseUrl(pub?.publicUrl || ''),
             size: (item.metadata as any)?.size,
             mimeType,
             mediaKind: inferBucketMediaKind(item.name, mimeType),
@@ -4205,7 +4164,7 @@ export async function listBucketMediaFiles(
     if (folderNames.length > 0) {
       const subResults = await Promise.all(
         folderNames.map(async (folder) => {
-          const { data: subItems } = await supabase.storage
+          const { data: subItems } = await storageClient.storage
             .from(bucket)
             .list(folder, { limit: 200, sortBy: { column: 'created_at', order: 'desc' } });
           return { folder, subItems: Array.isArray(subItems) ? subItems : [] };
@@ -4216,14 +4175,14 @@ export async function listBucketMediaFiles(
           if (!sub.name || !sub.id || sub.name === '.emptyFolderPlaceholder') continue;
           if (isInternalSidecarFile(sub.name)) continue;
           const fullPath = `${folder}/${sub.name}`;
-          const { data: pub } = supabase.storage.from(bucket).getPublicUrl(fullPath);
+          const { data: pub } = storageClient.storage.from(bucket).getPublicUrl(fullPath);
           const mimeType = (sub.metadata as any)?.mimetype;
           results.push(
             attachOptimizationMeta({
               bucket,
               name: sub.name,
               path: fullPath,
-              publicUrl: pub?.publicUrl || '',
+              publicUrl: normalizePermanentSupabaseUrl(pub?.publicUrl || ''),
               size: (sub.metadata as any)?.size,
               mimeType,
               mediaKind: inferBucketMediaKind(sub.name, mimeType),

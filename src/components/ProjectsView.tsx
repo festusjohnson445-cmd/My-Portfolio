@@ -1290,8 +1290,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   return (
     <div className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-16 space-y-5 font-serif text-slate-900">
       {/* Page Heading */}
-      <div className="max-w-xs mx-auto px-4 py-2 rounded-xl bg-[#edf2f8] border border-[#b8c6d4] shadow-2xs text-center">
-        <h1 className="text-base sm:text-lg font-bold text-slate-950 tracking-tight text-center">
+      <div className="max-w-xs mx-auto px-4 py-2 rounded-xl bg-[#edf2f8] border border-[#b8c6d4] shadow-2xs text-center animate-fade-slide-up">
+        <h1 className="editorial-heading text-base sm:text-lg font-bold text-slate-950 text-center">
           Engineering Portfolio
         </h1>
       </div>
@@ -1552,7 +1552,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         <Heart className={`w-3 h-3 ${isLiked ? 'fill-rose-600 text-rose-600' : ''}`} />
                         <span className="tabular-nums">{proj.likesCount || 0}</span>
                       </button>
-                      <span className="text-cyan-900 font-bold group-hover:translate-x-0.5 transition-transform">
+                      <span className="editorial-underline-link text-cyan-900 font-bold group-hover:translate-x-0.5 transition-transform">
                         Explore →
                       </span>
                     </div>

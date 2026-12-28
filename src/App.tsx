@@ -141,15 +141,11 @@ export default function App() {
       }
     };
 
-    let pendingAuthTimer: ReturnType<typeof setTimeout> | null = null;
     const {
       data: { subscription },
     } = onSupabaseAuthStateChange((event, session) => {
-      // Defer async Supabase Auth calls out of onAuthStateChange callback to prevent v2 client deadlock
-      if (pendingAuthTimer) clearTimeout(pendingAuthTimer);
-      pendingAuthTimer = setTimeout(() => {
-        pendingAuthTimer = null;
-        if (mounted) void syncSessionAuth(event, session);
+      window.setTimeout(() => {
+        void syncSessionAuth(event, session);
       }, 0);
     });
 
@@ -170,7 +166,6 @@ export default function App() {
 
     return () => {
       mounted = false;
-      if (pendingAuthTimer) clearTimeout(pendingAuthTimer);
       subscription.unsubscribe();
     };
   }, []);
@@ -180,7 +175,6 @@ export default function App() {
     if (!isOwner || !ownerUid) return;
 
     const checkSessionValidity = async () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
       const live = await verifyLiveAdminAal2();
       if (!live.ok && !live.transientError) {
         setOwnerAuthenticated(false);
@@ -190,27 +184,18 @@ export default function App() {
 
     const timer = window.setInterval(() => {
       void checkSessionValidity();
-    }, 90_000);
+    }, 60_000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        window.setTimeout(() => {
-          void checkSessionValidity();
-        }, 300);
+        void checkSessionValidity();
       }
     };
-    const onOnline = () => {
-      window.setTimeout(() => {
-        void checkSessionValidity();
-      }, 500);
-    };
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('online', onOnline);
 
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('online', onOnline);
     };
   }, [isOwner, ownerUid]);
 
@@ -337,14 +322,33 @@ export default function App() {
       }, 120);
     }
 
+    let lastOnlineRefreshAt = 0;
+    const handleOnlineRecovery = () => {
+      const now = Date.now();
+      if (now - lastOnlineRefreshAt < 15_000) return;
+      lastOnlineRefreshAt = now;
+      syncGlobalProfileWithServer(true).catch(() => {});
+      Promise.allSettled([
+        fetchProjectsFromSupabase(isOwner, true),
+        fetchArticlesFromSupabase(isOwner, true),
+        fetchExperiencesFromSupabase(true),
+        fetchPublicationsFromSupabase(true),
+        fetchAchievementsFromSupabase(true),
+        fetchPublishedGeneratedDocuments(),
+        prewarmEngineeringHubDocuments(),
+      ]).catch(() => {});
+    };
+
     const onPopOrHash = () => syncFromWindowLocation(true);
     window.addEventListener('popstate', onPopOrHash);
     window.addEventListener('hashchange', onPopOrHash);
+    window.addEventListener('online', handleOnlineRecovery);
     return () => {
       window.removeEventListener('popstate', onPopOrHash);
       window.removeEventListener('hashchange', onPopOrHash);
+      window.removeEventListener('online', handleOnlineRecovery);
     };
-  }, [initialRoute.sectionId]);
+  }, [initialRoute.sectionId, isOwner]);
 
   // Keep page-level SEO / Open Graph metadata synced when not inside an individual project/article detail view
   useEffect(() => {

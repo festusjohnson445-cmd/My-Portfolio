@@ -99,11 +99,11 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({
         return (
           <h1
             key="title"
-            className="text-3xl sm:text-4xl md:text-5xl lg:text-[3.4rem] font-bold tracking-tight text-slate-950 leading-tight font-serif w-full"
+            className="editorial-heading animate-fade-slide-up text-3xl sm:text-4xl md:text-5xl lg:text-[3.4rem] font-bold text-slate-950 leading-[1.12] font-serif w-full"
             style={{ marginBottom: `${heroLayout.heroTitleMarginBottom}px` }}
           >
             {activeConfig.heroWelcomePrefix}{' '}
-            <span className="text-cyan-900 block mt-1">{portfolioTitleText}</span>
+            <span className="text-cyan-900 block mt-1.5">{portfolioTitleText}</span>
           </h1>
         );
 
@@ -256,14 +256,14 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({
       {/* ======================================================== */}
       <section className="py-12 sm:py-16" style={{ backgroundColor: activeTheme.pageBg }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-10">
-            <span className="inline-block px-3.5 py-1 rounded-full bg-cyan-900/10 border border-cyan-800/25 text-cyan-900 text-[11px] font-sans font-extrabold uppercase tracking-widest mb-2 shadow-2xs">
+          <div className="text-center max-w-2xl mx-auto mb-10 animate-fade-slide-up">
+            <span className="editorial-kicker inline-block px-3.5 py-1 rounded-full bg-cyan-900/10 border border-cyan-800/25 text-cyan-900 text-[11px] font-sans font-extrabold uppercase mb-2.5 shadow-2xs">
               {activeConfig.exploreBadge}
             </span>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-extrabold text-cyan-950 mt-1 font-serif tracking-tight drop-shadow-2xs">
+            <h2 className="editorial-heading text-2xl sm:text-3xl md:text-4xl font-extrabold text-cyan-950 mt-1 font-serif drop-shadow-2xs">
               {activeConfig.exploreTitle}
             </h2>
-            <p className="text-xs sm:text-sm font-sans text-slate-700 mt-2 max-w-lg mx-auto font-medium leading-relaxed">
+            <p className="text-xs sm:text-sm font-sans text-slate-700 mt-2.5 max-w-lg mx-auto font-medium leading-relaxed">
               {activeConfig.exploreSubtitle}
             </p>
           </div>
@@ -312,7 +312,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({
               </div>
 
               <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-sans font-bold text-cyan-900 group-hover:text-cyan-950">
-                <span>{activeConfig.cards.profile.ctaLabel}</span>
+                <span className="editorial-underline-link">{activeConfig.cards.profile.ctaLabel}</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
             </div>
@@ -338,7 +338,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({
               </div>
 
               <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-sans font-bold text-cyan-900 group-hover:text-cyan-950">
-                <span>{activeConfig.cards.overview.ctaLabel}</span>
+                <span className="editorial-underline-link">{activeConfig.cards.overview.ctaLabel}</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
             </div>
@@ -369,7 +369,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({
               </div>
 
               <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-sans font-bold text-cyan-900 group-hover:text-cyan-950">
-                <span>{activeConfig.cards.messaging.ctaLabel}</span>
+                <span className="editorial-underline-link">{activeConfig.cards.messaging.ctaLabel}</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
             </div>
@@ -395,7 +395,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({
               </div>
 
               <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-sans font-bold text-cyan-900 group-hover:text-cyan-950">
-                <span>{activeConfig.cards.projects.ctaLabel}</span>
+                <span className="editorial-underline-link">{activeConfig.cards.projects.ctaLabel}</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
             </div>
@@ -421,7 +421,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({
               </div>
 
               <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-sans font-bold text-cyan-900 group-hover:text-cyan-950">
-                <span>{activeConfig.cards.articles.ctaLabel}</span>
+                <span className="editorial-underline-link">{activeConfig.cards.articles.ctaLabel}</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
             </div>
@@ -456,7 +456,7 @@ export const LandingHomeView: React.FC<LandingHomeViewProps> = ({
                   </div>
 
                   <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-sans font-bold text-cyan-900 group-hover:text-cyan-950">
-                    <span>{docCard.ctaLabel}</span>
+                    <span className="editorial-underline-link">{docCard.ctaLabel}</span>
                     <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                   </div>
                 </div>

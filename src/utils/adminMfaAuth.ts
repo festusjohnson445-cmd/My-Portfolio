@@ -7,6 +7,7 @@ import {
   isEmailConfirmedUser,
   isRealOwnerUser,
   getSessionAalClaim,
+  getAuthenticatedBearerHeaders,
 } from './supabase';
 
 export {
@@ -37,7 +38,7 @@ export interface LiveAdminAal2Status {
   transientError?: boolean;
 }
 
-function isTransientAuthNetworkError(errOrMsg?: unknown): boolean {
+export function isTransientAuthNetworkError(errOrMsg?: unknown): boolean {
   const msg = String(
     typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg as any)?.message || errOrMsg || ''
   ).toLowerCase();
@@ -70,6 +71,19 @@ function isTransientAuthNetworkError(errOrMsg?: unknown): boolean {
     msg.includes('503') ||
     msg.includes('504')
   );
+}
+
+export function formatAuthErrorMessage(
+  errOrMsg?: unknown,
+  fallback = 'Authentication failed. Please check your credentials and try again.'
+): string {
+  if (isTransientAuthNetworkError(errOrMsg)) {
+    return 'Unable to reach the authentication server. Please check your internet connection or disable any VPN/ad-blocker and try again.';
+  }
+  const msg = String(
+    typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg as any)?.message || ''
+  ).trim();
+  return msg || fallback;
 }
 
 export interface TotpEnrollmentPayload {
@@ -547,18 +561,13 @@ export async function recordAdminAuthAttempt(params: {
   email?: string;
 }): Promise<AuthRateLimitStatus> {
   try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (params.success) {
-      try {
-        const { data } = await supabase.auth.getSession();
-        if (data?.session?.access_token) {
-          headers.Authorization = `Bearer ${data.session.access_token}`;
-        }
-      } catch {}
-    }
+    const authHeaders = params.success ? await getAuthenticatedBearerHeaders() : {};
     const resp = await fetch('/api/admin/auth/attempt', {
       method: 'POST',
-      headers,
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders,
+      },
       body: JSON.stringify({
         action: params.action,
         success: params.success,

@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Eye, FileCode, Layers, Upload, Download, Check, Loader2, BookOpen, FileText } from 'lucide-react';
 import { DocumentItem } from '../utils/profileState';
 import { renderPdfFirstPageToImage, isMockDrawingPreview } from '../utils/pdfRenderer';
-import { normalizePermanentSupabaseUrl } from '../utils/supabase';
 
 const PROFILE_THUMB_CACHE_PREFIX = 'fesline_profile_thumb_v3_';
 const profileInMemoryThumbCache = new Map<string, string>();
@@ -56,9 +55,25 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
   const [isRenderingPdf, setIsRenderingPdf] = useState(false);
   const [isNearViewport, setIsNearViewport] = useState(Boolean(initialPreview));
   const [needsHiResUpgrade, setNeedsHiResUpgrade] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [imgRetry, setImgRetry] = useState(0);
   const upgradedDocsRef = useRef<Set<string>>(new Set());
   const pdfCardRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setImgFailed(false);
+    setImgRetry(0);
+  }, [doc.id, doc.previewImageDataUrl, doc.attachmentDataUrl]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setImgFailed(false);
+      setImgRetry(0);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
 
   const isPdf =
     Boolean(doc.fileType?.toLowerCase().includes('pdf')) ||
@@ -110,7 +125,7 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
       let isMounted = true;
       setIsRenderingPdf(true);
 
-      renderPdfFirstPageToImage(normalizePermanentSupabaseUrl(doc.attachmentDataUrl), 1400, 'image/webp', 0.94)
+      renderPdfFirstPageToImage(doc.attachmentDataUrl, 1400, 'image/webp', 0.94)
         .then((imgDataUrl) => {
           if (isMounted) {
             if (imgDataUrl) {
@@ -159,7 +174,6 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
 
   // 1. RENDER PDF CONTENT ON LIGHT-COLORED TOP (Full edge-to-edge fill on desktop & mobile, crisp high-res)
   if (isPdf && (renderedPdfImage || doc.attachmentDataUrl)) {
-    const normalizedPdfThumb = renderedPdfImage ? normalizePermanentSupabaseUrl(renderedPdfImage) : null;
     return (
       <div
         ref={pdfCardRef}
@@ -167,27 +181,16 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
         className="w-full h-52 sm:h-56 md:h-60 bg-white border-b border-slate-200 p-0 relative overflow-hidden flex items-center justify-center cursor-pointer group/pdf select-none"
         title="Preview document"
       >
-        {normalizedPdfThumb ? (
+        {renderedPdfImage && !imgFailed ? (
           <img
-            src={normalizedPdfThumb}
+            src={
+              imgRetry > 0 && /^https?:\/\//i.test(renderedPdfImage)
+                ? `${renderedPdfImage}${renderedPdfImage.includes('?') ? '&' : '?'}_r=${imgRetry}`
+                : renderedPdfImage
+            }
             alt={doc.title}
             loading="lazy"
             decoding="async"
-            referrerPolicy="no-referrer"
-            onError={(e) => {
-              const el = e.currentTarget;
-              if (!el.dataset.retried && /^https?:\/\//i.test(normalizedPdfThumb)) {
-                el.dataset.retried = '1';
-                const sep = normalizedPdfThumb.includes('?') ? '&' : '?';
-                el.src = `${normalizedPdfThumb}${sep}_rt=${Date.now()}`;
-                return;
-              }
-              if (doc.attachmentDataUrl && !upgradedDocsRef.current.has(`${doc.id}_re`)) {
-                upgradedDocsRef.current.add(`${doc.id}_re`);
-                setRenderedPdfImage(null);
-                setNeedsHiResUpgrade(true);
-              }
-            }}
             onLoad={(e) => {
               if (
                 e.currentTarget.naturalWidth > 0 &&
@@ -198,6 +201,13 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
               ) {
                 upgradedDocsRef.current.add(doc.id);
                 setNeedsHiResUpgrade(true);
+              }
+            }}
+            onError={() => {
+              if (imgRetry < 1 && renderedPdfImage && /^https?:\/\//i.test(renderedPdfImage)) {
+                setImgRetry((c) => c + 1);
+              } else {
+                setImgFailed(true);
               }
             }}
             className="w-full h-full object-cover object-top bg-white block transition-transform duration-300 group-hover/pdf:scale-[1.015]"
@@ -220,10 +230,9 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
   }
 
   // 2. RENDER IMAGE CONTENT ON LIGHT-COLORED TOP (Full edge-to-edge fill on desktop & mobile)
-  if (isImage && (doc.attachmentDataUrl || doc.previewImageDataUrl)) {
+  if (isImage && !imgFailed && (doc.attachmentDataUrl || doc.previewImageDataUrl)) {
     const rawSrc = doc.attachmentDataUrl || doc.previewImageDataUrl;
-    const normalizedSrc = rawSrc ? normalizePermanentSupabaseUrl(rawSrc) : null;
-    const imgSrc = normalizedSrc && !isMockDrawingPreview(normalizedSrc) ? normalizedSrc : null;
+    const imgSrc = rawSrc && !isMockDrawingPreview(rawSrc) ? rawSrc : null;
     if (imgSrc) {
       return (
         <div
@@ -232,17 +241,19 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
           title="Preview image"
         >
           <img
-            src={imgSrc}
+            src={
+              imgRetry > 0 && /^https?:\/\//i.test(imgSrc)
+                ? `${imgSrc}${imgSrc.includes('?') ? '&' : '?'}_r=${imgRetry}`
+                : imgSrc
+            }
             alt={doc.title}
             loading="lazy"
             decoding="async"
-            referrerPolicy="no-referrer"
-            onError={(e) => {
-              const el = e.currentTarget;
-              if (!el.dataset.retried && /^https?:\/\//i.test(imgSrc)) {
-                el.dataset.retried = '1';
-                const sep = imgSrc.includes('?') ? '&' : '?';
-                el.src = `${imgSrc}${sep}_rt=${Date.now()}`;
+            onError={() => {
+              if (imgRetry < 1 && /^https?:\/\//i.test(imgSrc)) {
+                setImgRetry((c) => c + 1);
+              } else {
+                setImgFailed(true);
               }
             }}
             className="w-full h-full object-cover object-top bg-white block transition-transform duration-300 group-hover/img:scale-[1.015]"
