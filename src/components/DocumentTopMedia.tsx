@@ -55,9 +55,25 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
   const [isRenderingPdf, setIsRenderingPdf] = useState(false);
   const [isNearViewport, setIsNearViewport] = useState(Boolean(initialPreview));
   const [needsHiResUpgrade, setNeedsHiResUpgrade] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [imgRetry, setImgRetry] = useState(0);
   const upgradedDocsRef = useRef<Set<string>>(new Set());
   const pdfCardRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setImgFailed(false);
+    setImgRetry(0);
+  }, [doc.id, doc.previewImageDataUrl, doc.attachmentDataUrl]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setImgFailed(false);
+      setImgRetry(0);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
 
   const isPdf =
     Boolean(doc.fileType?.toLowerCase().includes('pdf')) ||
@@ -165,9 +181,13 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
         className="w-full h-52 sm:h-56 md:h-60 bg-white border-b border-slate-200 p-0 relative overflow-hidden flex items-center justify-center cursor-pointer group/pdf select-none"
         title="Preview document"
       >
-        {renderedPdfImage ? (
+        {renderedPdfImage && !imgFailed ? (
           <img
-            src={renderedPdfImage}
+            src={
+              imgRetry > 0 && /^https?:\/\//i.test(renderedPdfImage)
+                ? `${renderedPdfImage}${renderedPdfImage.includes('?') ? '&' : '?'}_r=${imgRetry}`
+                : renderedPdfImage
+            }
             alt={doc.title}
             loading="lazy"
             decoding="async"
@@ -181,6 +201,13 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
               ) {
                 upgradedDocsRef.current.add(doc.id);
                 setNeedsHiResUpgrade(true);
+              }
+            }}
+            onError={() => {
+              if (imgRetry < 1 && renderedPdfImage && /^https?:\/\//i.test(renderedPdfImage)) {
+                setImgRetry((c) => c + 1);
+              } else {
+                setImgFailed(true);
               }
             }}
             className="w-full h-full object-cover object-top bg-white block transition-transform duration-300 group-hover/pdf:scale-[1.015]"
@@ -203,7 +230,7 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
   }
 
   // 2. RENDER IMAGE CONTENT ON LIGHT-COLORED TOP (Full edge-to-edge fill on desktop & mobile)
-  if (isImage && (doc.attachmentDataUrl || doc.previewImageDataUrl)) {
+  if (isImage && !imgFailed && (doc.attachmentDataUrl || doc.previewImageDataUrl)) {
     const rawSrc = doc.attachmentDataUrl || doc.previewImageDataUrl;
     const imgSrc = rawSrc && !isMockDrawingPreview(rawSrc) ? rawSrc : null;
     if (imgSrc) {
@@ -214,10 +241,21 @@ export const DocumentTopMedia: React.FC<DocumentTopMediaProps> = ({
           title="Preview image"
         >
           <img
-            src={imgSrc}
+            src={
+              imgRetry > 0 && /^https?:\/\//i.test(imgSrc)
+                ? `${imgSrc}${imgSrc.includes('?') ? '&' : '?'}_r=${imgRetry}`
+                : imgSrc
+            }
             alt={doc.title}
             loading="lazy"
             decoding="async"
+            onError={() => {
+              if (imgRetry < 1 && /^https?:\/\//i.test(imgSrc)) {
+                setImgRetry((c) => c + 1);
+              } else {
+                setImgFailed(true);
+              }
+            }}
             className="w-full h-full object-cover object-top bg-white block transition-transform duration-300 group-hover/img:scale-[1.015]"
           />
         </div>

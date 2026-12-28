@@ -83,6 +83,47 @@ try {
   // Silent fallback on read-only serverless filesystems
 }
 
+function sanitizeStorageId(rawId: unknown, maxLen = 128): string {
+  const str = String(rawId || '').trim();
+  if (
+    !str ||
+    str.length > maxLen ||
+    str.startsWith('.') ||
+    str.includes('..') ||
+    !/^[a-zA-Z0-9._-]+$/.test(str)
+  ) {
+    return '';
+  }
+  return str;
+}
+
+function sanitizeSafeExt(fileNameOrExt: unknown): string {
+  const raw = String(fileNameOrExt || '').split('.').pop() || 'bin';
+  const cleaned = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return cleaned ? cleaned.slice(0, 12) : 'bin';
+}
+
+function resolveSafeUploadPath(docId: unknown, ext: unknown): string | null {
+  const safeId = sanitizeStorageId(docId);
+  const safeExt = sanitizeSafeExt(ext);
+  if (!safeId) return null;
+  const baseDir = path.resolve(UPLOADS_DIR);
+  const resolved = path.resolve(baseDir, `${safeId}.${safeExt}`);
+  if (!resolved.startsWith(`${baseDir}${path.sep}`)) {
+    return null;
+  }
+  return resolved;
+}
+
+function escapeXml(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 // Helper to determine mime type by extension
 function getMimeTypeByExt(ext: string): string {
   const map: Record<string, string> = {
@@ -190,7 +231,10 @@ function decodeJwtPayload(token: string): Record<string, any> | null {
   }
 }
 
-async function verifyAdminAal2Request(req: express.Request): Promise<
+async function verifyAdminBearerRequest(
+  req: express.Request,
+  requireAal2 = true
+): Promise<
   | { ok: true; uid: string; email: string }
   | { ok: false; status: number; message: string }
 > {
@@ -207,7 +251,7 @@ async function verifyAdminAal2Request(req: express.Request): Promise<
   if (jwtPayload.exp && Number(jwtPayload.exp) * 1000 <= Date.now()) {
     return { ok: false, status: 401, message: 'Administrator session expired. Please sign in again.' };
   }
-  if (jwtPayload.aal !== 'aal2') {
+  if (requireAal2 && jwtPayload.aal !== 'aal2') {
     return {
       ok: false,
       status: 403,
@@ -258,7 +302,7 @@ async function verifyAdminAal2Request(req: express.Request): Promise<
       };
     }
 
-    if (Array.isArray(user.factors) && !user.factors.some((f: any) => f.status === 'verified')) {
+    if (requireAal2 && Array.isArray(user.factors) && !user.factors.some((f: any) => f.status === 'verified')) {
       return {
         ok: false,
         status: 403,
@@ -270,6 +314,13 @@ async function verifyAdminAal2Request(req: express.Request): Promise<
   } catch {
     return { ok: false, status: 401, message: 'Authentication verification timed out.' };
   }
+}
+
+async function verifyAdminAal2Request(req: express.Request): Promise<
+  | { ok: true; uid: string; email: string }
+  | { ok: false; status: number; message: string }
+> {
+  return verifyAdminBearerRequest(req, true);
 }
 
 async function requireAdminAal2(
@@ -386,27 +437,51 @@ app.get(['/api/chats', '/api/conversations'], async (_req, res) => {
 // Send a single message with instant database persistence & SSE broadcast
 app.post('/api/chats/send', async (req, res) => {
   try {
-    const { conversationId, message, conversationMetadata } = req.body;
-    if (!conversationId || !message) {
-      return res.status(400).json({ success: false, message: 'Missing conversationId or message' });
+    const { conversationId, message, conversationMetadata } = req.body || {};
+    if (
+      typeof conversationId !== 'string' ||
+      !conversationId.trim() ||
+      !message ||
+      typeof message !== 'object' ||
+      Array.isArray(message)
+    ) {
+      return res.status(400).json({ success: false, message: 'Missing or invalid conversationId or message' });
     }
+
+    const claimsOwnerSender =
+      message.sender === 'festus' ||
+      message.sender_id === 'festus';
+
+    let authorizedOwner = false;
+    if (claimsOwnerSender) {
+      const auth = await verifyAdminAal2Request(req);
+      if (!auth.ok) {
+        return res.status(auth.status).json({ success: false, message: auth.message });
+      }
+      authorizedOwner = true;
+    }
+
+    const normalizedMessage = {
+      ...message,
+      sender: authorizedOwner ? 'festus' : 'visitor',
+    };
 
     const chats = await getConversationsFromDb();
     const existing = chats.find((c: any) => c.id === conversationId);
-    const lastSnippet = message.text || (message.voiceNote ? '🎤 Voice note' : (message.attachments?.length ? `📎 ${message.attachments[0].name}` : 'File sent'));
-    const lastTimestamp = message.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const lastSnippet = normalizedMessage.text || (normalizedMessage.voiceNote ? '🎤 Voice note' : (normalizedMessage.attachments?.length ? `📎 ${normalizedMessage.attachments[0].name}` : 'File sent'));
+    const lastTimestamp = normalizedMessage.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     let convToSave: any;
     if (existing) {
       const existingMsgs = Array.isArray(existing.messages) ? (existing.messages as any[]) : [];
-      const newMsgs = [...existingMsgs.filter((m: any) => m.id !== message.id), message];
+      const newMsgs = [...existingMsgs.filter((m: any) => m.id !== normalizedMessage.id), normalizedMessage];
       convToSave = {
         ...existing,
-        ...(conversationMetadata || {}),
+        ...(conversationMetadata && typeof conversationMetadata === 'object' ? conversationMetadata : {}),
         messages: newMsgs,
         lastMessage: lastSnippet,
         lastTimestamp,
-        unread: message.sender === 'visitor',
+        unread: normalizedMessage.sender === 'visitor',
       };
     } else {
       convToSave = {
@@ -417,9 +492,9 @@ app.post('/api/chats/send', async (req, res) => {
         avatarUrl: conversationMetadata?.avatarUrl || '',
         roleOrCompany: conversationMetadata?.roleOrCompany || 'Visitor Inquiry',
         avatarColor: conversationMetadata?.avatarColor || 'bg-emerald-600',
-        unread: message.sender === 'visitor',
+        unread: normalizedMessage.sender === 'visitor',
         important: false,
-        messages: [message],
+        messages: [normalizedMessage],
         lastMessage: lastSnippet,
         lastTimestamp,
       };
@@ -483,13 +558,24 @@ app.post('/api/chats/visitor-profile', async (req, res) => {
 // Update or save chats batch (messages, attachments)
 app.post('/api/chats', async (req, res) => {
   try {
-    const { conversations: incoming, overwrite } = req.body;
-    if (Array.isArray(incoming)) {
-      const finalChats = await saveConversationsBatchToDb(incoming, Boolean(overwrite));
-      broadcastChats(finalChats);
-      return res.json({ success: true, conversations: finalChats });
+    const { conversations: incoming, overwrite } = req.body || {};
+    if (!Array.isArray(incoming)) {
+      return res.status(400).json({ success: false, message: 'Invalid conversations array' });
     }
-    res.status(400).json({ success: false, message: 'Invalid conversations array' });
+    const containsOwnerMessage = incoming.some(
+      (c: any) =>
+        Array.isArray(c?.messages) &&
+        c.messages.some((m: any) => m?.sender === 'festus' || m?.sender_id === 'festus')
+    );
+    if (Boolean(overwrite) || containsOwnerMessage) {
+      const auth = await verifyAdminAal2Request(req);
+      if (!auth.ok) {
+        return res.status(auth.status).json({ success: false, message: auth.message });
+      }
+    }
+    const finalChats = await saveConversationsBatchToDb(incoming, Boolean(overwrite));
+    broadcastChats(finalChats);
+    return res.json({ success: true, conversations: finalChats });
   } catch (err: any) {
     console.error('Error saving chats batch:', err);
     res.status(500).json({ success: false, message: err?.message || 'Failed to save chats' });
@@ -510,11 +596,27 @@ app.delete('/api/chats/:id', requireAdminAal2, async (req, res) => {
   }
 });
 
-// Update or edit a specific message within a conversation
+// Update or edit a specific message within a conversation (Owner AAL2 OR matching visitor sender ownership)
 app.patch('/api/chats/:convId/messages/:msgId', async (req, res) => {
   try {
     const { convId, msgId } = req.params;
-    const { text, content } = req.body;
+    const { text, content, visitorId } = req.body || {};
+    const auth = await verifyAdminAal2Request(req);
+    if (!auth.ok) {
+      const cleanVis = String(visitorId || '').trim();
+      const chats = await getConversationsFromDb();
+      const conv = chats.find((c: any) => c.id === convId || c.visitorId === cleanVis);
+      const targetMsg = Array.isArray(conv?.messages)
+        ? conv.messages.find((m: any) => m?.id === msgId)
+        : null;
+      const matchesVisitor =
+        Boolean(cleanVis) &&
+        (convId === cleanVis || convId === `conv_${cleanVis}` || conv?.visitorId === cleanVis) &&
+        Boolean(targetMsg && targetMsg.sender !== 'festus' && (!targetMsg.sender_id || targetMsg.sender_id === cleanVis));
+      if (!matchesVisitor) {
+        return res.status(403).json({ success: false, message: 'Not authorized to edit this message.' });
+      }
+    }
     await updateMessageInDb(convId, msgId, text || content || '');
     const updated = await getConversationsFromDb();
     broadcastChats(updated);
@@ -525,8 +627,8 @@ app.patch('/api/chats/:convId/messages/:msgId', async (req, res) => {
   }
 });
 
-// Delete a specific message within a conversation
-app.delete('/api/chats/:convId/messages/:msgId', async (req, res) => {
+// Delete a specific message within a conversation (Admin AAL2 required)
+app.delete('/api/chats/:convId/messages/:msgId', requireAdminAal2, async (req, res) => {
   try {
     const { convId, msgId } = req.params;
     await deleteMessageFromDb(convId, msgId);
@@ -766,17 +868,24 @@ app.get('/api/documents', async (req, res) => {
 // Download / stream binary document file directly from persistent cloud database
 app.get('/api/documents/files/:id', async (req, res) => {
   try {
-    const { id } = req.params;
-    const doc = await getDocumentByIdFromDb(id);
+    const safeId = sanitizeStorageId(req.params.id);
+    if (!safeId) {
+      return res.status(400).send('Invalid document identifier');
+    }
+    const doc = await getDocumentByIdFromDb(safeId);
 
     if (!doc) {
       return res.status(404).send('Document not found');
     }
 
-    const ext = (doc.fileName || '').split('.').pop() || 'bin';
+    const ext = sanitizeSafeExt(doc.fileName || '');
     const mimeType = (doc as any).mimeType || getMimeTypeByExt(ext);
+    const safeDownloadName = String(doc.fileName || 'document').replace(/["\r\n\\/]/g, '_').trim() || 'document';
 
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(doc.fileName || 'document')}"`);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${safeDownloadName}"; filename*=UTF-8''${encodeURIComponent(safeDownloadName)}`
+    );
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
@@ -798,15 +907,15 @@ app.get('/api/documents/files/:id', async (req, res) => {
       }
     }
 
-    // 2. Fallback: stream from uploads disk cache if present
-    const filePath = path.join(UPLOADS_DIR, `${id}.${ext}`);
-    const binPath = path.join(UPLOADS_DIR, `${id}.bin`);
-    if (fs.existsSync(filePath)) {
+    // 2. Fallback: stream from confined uploads disk cache if present
+    const filePath = resolveSafeUploadPath(safeId, ext);
+    const binPath = resolveSafeUploadPath(safeId, 'bin');
+    if (filePath && fs.existsSync(filePath)) {
       const stat = fs.statSync(filePath);
       res.setHeader('Content-Length', stat.size);
       return fs.createReadStream(filePath).pipe(res);
     }
-    if (fs.existsSync(binPath)) {
+    if (binPath && fs.existsSync(binPath)) {
       const stat = fs.statSync(binPath);
       res.setHeader('Content-Length', stat.size);
       return fs.createReadStream(binPath).pipe(res);
@@ -836,8 +945,8 @@ app.post('/api/documents', async (req, res) => {
       }
     }
 
-    const docId = newDoc.id || `doc-${Date.now()}`;
-    const ext = (newDoc.fileName || '').split('.').pop() || 'bin';
+    const docId = sanitizeStorageId(newDoc.id) || `doc-${Date.now()}`;
+    const ext = sanitizeSafeExt(newDoc.fileName || '');
     const uploadTimestamp = newDoc.uploadTimestamp || Date.now();
     const mimeType = newDoc.mimeType || getMimeTypeByExt(ext);
 
@@ -846,9 +955,10 @@ app.post('/api/documents', async (req, res) => {
       fileBinary = newDoc.dataUrl;
       try {
         const parts = newDoc.dataUrl.split(',');
-        if (parts.length > 1) {
+        const targetPath = resolveSafeUploadPath(docId, ext);
+        if (parts.length > 1 && targetPath) {
           const buffer = Buffer.from(parts[1], 'base64');
-          fs.writeFileSync(path.join(UPLOADS_DIR, `${docId}.${ext}`), buffer);
+          fs.writeFileSync(targetPath, buffer);
         }
       } catch {}
     }
@@ -899,8 +1009,8 @@ app.post('/api/documents/batch', async (req, res) => {
       const newDoc = incomingDocs[i];
       if (!newDoc || !newDoc.title) continue;
 
-      const docId = newDoc.id || `doc-${Date.now()}-${i}`;
-      const ext = (newDoc.fileName || '').split('.').pop() || 'bin';
+      const docId = sanitizeStorageId(newDoc.id) || `doc-${Date.now()}-${i}`;
+      const ext = sanitizeSafeExt(newDoc.fileName || '');
       const uploadTimestamp = newDoc.uploadTimestamp || (Date.now() + i);
       const mimeType = newDoc.mimeType || getMimeTypeByExt(ext);
 
@@ -909,8 +1019,9 @@ app.post('/api/documents/batch', async (req, res) => {
         fileBinary = newDoc.dataUrl;
         try {
           const parts = newDoc.dataUrl.split(',');
-          if (parts.length > 1) {
-            fs.writeFileSync(path.join(UPLOADS_DIR, `${docId}.${ext}`), Buffer.from(parts[1], 'base64'));
+          const targetPath = resolveSafeUploadPath(docId, ext);
+          if (parts.length > 1 && targetPath) {
+            fs.writeFileSync(targetPath, Buffer.from(parts[1], 'base64'));
           }
         } catch {}
       }
@@ -960,20 +1071,22 @@ app.patch('/api/documents/:id/approve', requireAdminAal2, async (req, res) => {
 // Delete an uploaded document permanently (Admin AAL2 required)
 app.delete('/api/documents/:id', requireAdminAal2, async (req, res) => {
   try {
-    const { id } = req.params;
-    await deleteDocumentFromDb(id);
+    const safeId = sanitizeStorageId(req.params.id);
+    if (!safeId) {
+      return res.status(400).json({ success: false, message: 'Invalid document identifier' });
+    }
+    await deleteDocumentFromDb(safeId);
     const allDocs = await getDocumentsFromDb(true);
 
     // Clean up disk cache if present
     try {
-      const ext = 'pdf';
-      const filePath = path.join(UPLOADS_DIR, `${id}.${ext}`);
-      const binPath = path.join(UPLOADS_DIR, `${id}.bin`);
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-      if (fs.existsSync(binPath)) fs.unlinkSync(binPath);
+      const filePath = resolveSafeUploadPath(safeId, 'pdf');
+      const binPath = resolveSafeUploadPath(safeId, 'bin');
+      if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      if (binPath && fs.existsSync(binPath)) fs.unlinkSync(binPath);
     } catch {}
 
-    res.json({ success: true, documents: allDocs, deletedId: id });
+    res.json({ success: true, documents: allDocs, deletedId: safeId });
   } catch (err: any) {
     console.error('Error deleting document:', err);
     res.status(500).json({ success: false, message: 'Failed to delete document' });
@@ -1539,22 +1652,16 @@ function runMulterSingle(
 }
 
 function resolveSupabaseHeaders(req: express.Request) {
-  const trustedUrl = (
+  const supabaseUrl = (
     process.env.VITE_SUPABASE_URL ||
     process.env.SUPABASE_URL ||
     DEFAULT_SUPABASE_URL
   ).replace(/\/+$/, '');
-  const requestedUrl = String(req.headers['x-supabase-url'] || '').trim().replace(/\/+$/, '');
-  const supabaseUrl = requestedUrl === trustedUrl ? requestedUrl : trustedUrl;
 
-  const trustedAnonKey =
+  const anonKey =
     process.env.VITE_SUPABASE_ANON_KEY ||
     process.env.SUPABASE_ANON_KEY ||
     DEFAULT_SUPABASE_ANON_KEY;
-  const anonKey =
-    supabaseUrl === trustedUrl && req.headers['x-supabase-anon-key']
-      ? String(req.headers['x-supabase-anon-key'])
-      : trustedAnonKey;
 
   const incomingAuth = req.headers.authorization;
   const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -1844,8 +1951,17 @@ app.post('/api/media/upload-to-bucket', async (req, res) => {
   const bucket = (['projects', 'articles', 'materials', 'avatars'].includes(rawBucket)
     ? rawBucket
     : 'articles') as 'projects' | 'articles' | 'materials' | 'avatars';
-  const explicitPath = String(req.body?.storagePath || '').replace(/^\/+/, '');
-  const folderPrefix = String(req.body?.folderPrefix || 'uploads').replace(/[^a-zA-Z0-9_/-]/g, '_');
+  const explicitPath = String(req.body?.storagePath || '').trim().replace(/^\/+/, '');
+  if (
+    explicitPath &&
+    (explicitPath.includes('..') ||
+      explicitPath.includes('\\') ||
+      explicitPath.includes('//') ||
+      !/^[a-zA-Z0-9._/-]+$/.test(explicitPath))
+  ) {
+    return res.status(400).json({ success: false, message: 'Invalid storage path.' });
+  }
+  const folderPrefix = String(req.body?.folderPrefix || 'uploads').replace(/[^a-zA-Z0-9_-]/g, '_');
   const contentType = String(req.body?.contentType || file.mimetype || 'application/octet-stream');
   const cleanName = (file.originalname || `upload_${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_');
   const storagePath = explicitPath || `${folderPrefix}/${Date.now()}_${crypto.randomBytes(3).toString('hex')}_${cleanName}`;
@@ -2674,15 +2790,27 @@ app.post('/api/media/jobs/:jobId/retry', requireAdminAal2, (req, res) => {
 
 // Cancel active background video optimization job or upload session immediately
 app.post('/api/media/jobs/:jobId/cancel', async (req, res) => {
-  const session = loadSession(req.params.jobId);
+  const safeJobId = sanitizeStorageId(req.params.jobId);
+  if (!safeJobId) {
+    return res.status(400).json({ success: false, message: 'Invalid job identifier.' });
+  }
+  const session = loadSession(safeJobId);
   if (session) {
-    removeSessionMeta(req.params.jobId);
+    if (session.bucket === 'projects') {
+      const auth = await verifyAdminAal2Request(req);
+      if (!auth.ok) return res.status(auth.status).json({ success: false, message: auth.message });
+    }
+    removeSessionMeta(safeJobId);
     await safeUnlink(session.rawPath);
     return res.json({ success: true, status: 'cancelled' });
   }
-  const job = loadVideoJob(req.params.jobId);
+  const job = loadVideoJob(safeJobId);
   if (!job) {
     return res.json({ success: true, status: 'not_found' });
+  }
+  if (job.bucket === 'projects') {
+    const auth = await verifyAdminAal2Request(req);
+    if (!auth.ok) return res.status(auth.status).json({ success: false, message: auth.message });
   }
   job.cancelled = true;
   job.status = 'cancelled';
@@ -2716,18 +2844,16 @@ interface AuthAttemptBucket {
 const adminAuthRateBuckets = new Map<string, AuthAttemptBucket>();
 
 function getClientIpAddress(req: express.Request): string {
-  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return fwd || req.ip || req.socket?.remoteAddress || 'unknown';
+  return req.socket?.remoteAddress || req.ip || 'unknown';
 }
 
 function buildRateLimitKeys(req: express.Request, action: string, email?: string): string[] {
   const ip = getClientIpAddress(req);
   const cleanEmail = String(email || '').trim().toLowerCase();
-  const keys = [`${action}:ip:${ip}`];
   if (cleanEmail) {
-    keys.push(`${action}:email:${cleanEmail}:ip:${ip}`);
+    return [`${action}:email:${cleanEmail}:ip:${ip}`];
   }
-  return keys;
+  return [`${action}:ip:${ip}`];
 }
 
 function evaluateRateBuckets(keys: string[]) {
@@ -2792,7 +2918,7 @@ app.get('/api/admin/auth/status', (req, res) => {
   return res.json({ success: true, ...status });
 });
 
-app.post('/api/admin/auth/attempt', (req, res) => {
+app.post('/api/admin/auth/attempt', async (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   const rawAction = String(req.body?.action || 'login');
   const action = ['login', 'mfa', 'recovery'].includes(rawAction) ? rawAction : 'login';
@@ -2813,6 +2939,16 @@ app.post('/api/admin/auth/attempt', (req, res) => {
 
   const now = Date.now();
   if (success) {
+    // Only reset lockout buckets when a valid Supabase administrator Bearer session is verified
+    if (action !== 'recovery') {
+      const auth = await verifyAdminBearerRequest(req, action === 'mfa');
+      if (!auth.ok) {
+        return res.status(auth.status).json({
+          success: false,
+          message: auth.message || 'Verified administrator session required to reset rate-limit counter.',
+        });
+      }
+    }
     for (const key of keys) {
       adminAuthRateBuckets.delete(key);
     }
@@ -2875,7 +3011,7 @@ app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: 
 // Dynamic SEO Sitemap including live published projects & articles from Supabase
 app.get('/sitemap.xml', async (req, res) => {
   try {
-    const origin = resolveRequestOrigin(req);
+    const origin = escapeXml(resolveRequestOrigin(req));
     const staticPaths = [
       '/',
       '/profile',
@@ -2894,19 +3030,19 @@ app.get('/sitemap.xml', async (req, res) => {
 
     for (const p of staticPaths) {
       urlsXml.push(
-        `  <url>\n    <loc>${origin}${p}</loc>\n    <changefreq>${p === '/' ? 'weekly' : 'monthly'}</changefreq>\n    <priority>${p === '/' ? '1.0' : '0.8'}</priority>\n  </url>`
+        `  <url>\n    <loc>${origin}${escapeXml(p)}</loc>\n    <changefreq>${p === '/' ? 'weekly' : 'monthly'}</changefreq>\n    <priority>${p === '/' ? '1.0' : '0.8'}</priority>\n  </url>`
       );
     }
     for (const proj of projects) {
-      const lastmod = proj.updatedAt ? `\n    <lastmod>${new Date(proj.updatedAt).toISOString()}</lastmod>` : '';
+      const lastmod = proj.updatedAt ? `\n    <lastmod>${escapeXml(new Date(proj.updatedAt).toISOString())}</lastmod>` : '';
       urlsXml.push(
-        `  <url>\n    <loc>${origin}/projects/${encodeURIComponent(proj.slug)}</loc>${lastmod}\n    <changefreq>monthly</changefreq>\n    <priority>0.85</priority>\n  </url>`
+        `  <url>\n    <loc>${origin}/projects/${escapeXml(encodeURIComponent(proj.slug))}</loc>${lastmod}\n    <changefreq>monthly</changefreq>\n    <priority>0.85</priority>\n  </url>`
       );
     }
     for (const art of articles) {
-      const lastmod = art.updatedAt ? `\n    <lastmod>${new Date(art.updatedAt).toISOString()}</lastmod>` : '';
+      const lastmod = art.updatedAt ? `\n    <lastmod>${escapeXml(new Date(art.updatedAt).toISOString())}</lastmod>` : '';
       urlsXml.push(
-        `  <url>\n    <loc>${origin}/articles/${encodeURIComponent(art.slug)}</loc>${lastmod}\n    <changefreq>weekly</changefreq>\n    <priority>0.85</priority>\n  </url>`
+        `  <url>\n    <loc>${origin}/articles/${escapeXml(encodeURIComponent(art.slug))}</loc>${lastmod}\n    <changefreq>weekly</changefreq>\n    <priority>0.85</priority>\n  </url>`
       );
     }
 

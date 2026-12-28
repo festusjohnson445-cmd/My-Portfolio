@@ -96,8 +96,8 @@ export function isSupabaseAuthOrJwtError(error: any): boolean {
 
 let lastCorruptSessionClearAt = 0;
 export async function executePublicSupabaseRead<T = any>(
-  runPrimary: () => PromiseLike<{ data: T | null; error: any }>,
-  runAnonFallback: () => PromiseLike<{ data: T | null; error: any }>
+  runPrimary: () => PromiseLike<{ data: any; error: any }>,
+  runAnonFallback: () => PromiseLike<{ data: any; error: any }>
 ): Promise<{ data: T | null; error: any }> {
   try {
     const primaryRes = await runPrimary();
@@ -107,12 +107,13 @@ export async function executePublicSupabaseRead<T = any>(
 
     if (isSupabaseAuthOrJwtError(primaryRes.error) && Date.now() - lastCorruptSessionClearAt > 15_000) {
       lastCorruptSessionClearAt = Date.now();
-      supabase.auth.getSession().then(({ data }) => {
+      try {
+        const { data } = await supabase.auth.getSession();
         const expMs = data?.session?.expires_at ? data.session.expires_at * 1000 : 0;
         if (expMs > 0 && expMs < Date.now() - 60_000) {
-          supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
         }
-      }).catch(() => {});
+      } catch {}
     }
 
     const anonRes = await runAnonFallback();
@@ -186,6 +187,51 @@ export function withRecordVersion(url?: string | null, updatedAt?: string | numb
  * Backwards compatible alias for withRecordVersion
  */
 export const withCacheBuster = withRecordVersion;
+
+const PUBLIC_PERMANENT_BUCKETS = new Set([
+  'avatars',
+  'materials',
+  'Materials',
+  'projects',
+  'articles',
+  'career_passports',
+]);
+
+/**
+ * Converts temporary/expiring Supabase Storage signed or authenticated URLs
+ * (`/storage/v1/object/sign/<bucket>/<path>?token=...`) for public buckets
+ * into permanent `/storage/v1/object/public/<bucket>/<path>` URLs so images,
+ * avatars, and documents never expire or break after idle periods.
+ */
+export function normalizePermanentSupabaseUrl(url?: string | null): string {
+  if (!url || typeof url !== 'string') return '';
+  const clean = url.trim();
+  if (!clean) return '';
+  if (clean.startsWith('data:') || clean.startsWith('blob:') || clean.startsWith('/')) {
+    return clean;
+  }
+  try {
+    const parsed = new URL(clean);
+    const match = parsed.pathname.match(/^\/storage\/v1\/object\/(sign|authenticated|public)\/([^/]+)\/(.+)$/);
+    if (!match) return clean;
+    const mode = match[1];
+    const bucket = decodeURIComponent(match[2]);
+    const objectPath = match[3];
+    if (!PUBLIC_PERMANENT_BUCKETS.has(bucket) && mode === 'public') {
+      return clean;
+    }
+    if (PUBLIC_PERMANENT_BUCKETS.has(bucket)) {
+      const cfg = getResolvedSupabaseConfig();
+      const baseOrigin = cfg.url.replace(/\/+$/, '');
+      const vParam = parsed.searchParams.get('v');
+      const permanentPath = `/storage/v1/object/public/${encodeURIComponent(bucket)}/${objectPath}`;
+      return vParam ? `${baseOrigin}${permanentPath}?v=${encodeURIComponent(vParam)}` : `${baseOrigin}${permanentPath}`;
+    }
+    return clean;
+  } catch {
+    return clean;
+  }
+}
 
 // ============================================================================
 // 2. OWNER AUTHENTICATION (EMAIL/PASSWORD VIA SUPABASE AUTH)
@@ -300,7 +346,7 @@ export async function supabaseSignInOwner(email: string, password: string): Prom
   try {
     const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
-      password: password.trim(),
+      password,
     });
 
     if (error) {
@@ -495,7 +541,7 @@ export async function uploadAvatarToSupabaseBucket(
     .from(SUPABASE_BUCKETS.AVATARS)
     .getPublicUrl(storagePath);
 
-  const publicUrl = publicData?.publicUrl;
+  const publicUrl = normalizePermanentSupabaseUrl(publicData?.publicUrl);
   if (!publicUrl) {
     throw new Error('Supabase Storage: Failed to generate absolute public URL for avatar.');
   }
@@ -633,7 +679,7 @@ export async function uploadMaterialToSupabaseBucket(
     .from(activeBucket)
     .getPublicUrl(storagePath);
 
-  const publicUrl = publicData?.publicUrl;
+  const publicUrl = normalizePermanentSupabaseUrl(publicData?.publicUrl);
   if (!publicUrl) {
     throw new Error('Supabase Storage: Failed to generate absolute public URL for material.');
   }
@@ -756,30 +802,53 @@ export async function uploadChatFileToMaterialsBucket(
     else contentType = 'application/octet-stream';
   }
 
-  // 1. Attempt upload to Materials bucket
+  // 1. Attempt upload to Materials bucket (trying active client then publicAnonSupabase fallback)
   try {
     const bucketCandidates = ['Materials', 'materials'];
-    for (const bName of bucketCandidates) {
-      try {
-        const { data, error } = await supabase.storage
-          .from(bName)
-          .upload(filePath, fileOrBlob, {
-            contentType,
-            cacheControl: '3600',
-            upsert: true,
-          });
+    const clients = [supabase, publicAnonSupabase];
+    for (const client of clients) {
+      for (const bName of bucketCandidates) {
+        try {
+          const { data, error } = await client.storage
+            .from(bName)
+            .upload(filePath, fileOrBlob, {
+              contentType,
+              cacheControl: '3600',
+              upsert: true,
+            });
 
-        if (!error && data?.path) {
-          const { data: pubData } = supabase.storage.from(bName).getPublicUrl(data.path);
-          if (pubData?.publicUrl) {
-            return { url: pubData.publicUrl, isStoredInBucket: true };
+          if (!error && data?.path) {
+            const { data: pubData } = client.storage.from(bName).getPublicUrl(data.path);
+            const permUrl = normalizePermanentSupabaseUrl(pubData?.publicUrl);
+            if (permUrl) {
+              return { url: permUrl, isStoredInBucket: true };
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
     }
   } catch (bucketErr) {
-    console.warn('[Materials bucket upload notice, falling back to data URL]:', bucketErr);
+    console.warn('[Materials bucket upload notice, attempting relay]:', bucketErr);
   }
+
+  // 1b. Same-origin relay fallback when available
+  try {
+    if (typeof FormData !== 'undefined') {
+      const formData = new FormData();
+      formData.append('bucket', 'materials');
+      formData.append('storagePath', filePath);
+      formData.append('contentType', contentType);
+      formData.append('file', fileOrBlob, cleanName);
+      const relayResp = await fetch('/api/media/upload-to-bucket', {
+        method: 'POST',
+        body: formData,
+      });
+      const relayJson = await relayResp.json().catch(() => null);
+      if (relayResp.ok && relayJson?.success && relayJson?.publicUrl) {
+        return { url: normalizePermanentSupabaseUrl(relayJson.publicUrl), isStoredInBucket: true };
+      }
+    }
+  } catch {}
 
   // 2. Resilient Fallback to Data URL
   const dataUrl = await new Promise<string>((resolve) => {
@@ -1089,13 +1158,25 @@ export async function fetchProfileFromSupabaseTable(force = false): Promise<any 
       } catch {}
     }
 
+    const normalizedDocs = Array.isArray(parsedDocs)
+      ? parsedDocs.map((d: any) =>
+          d && typeof d === 'object'
+            ? {
+                ...d,
+                attachmentDataUrl: normalizePermanentSupabaseUrl(d.attachmentDataUrl) || d.attachmentDataUrl,
+                previewImageDataUrl: normalizePermanentSupabaseUrl(d.previewImageDataUrl) || d.previewImageDataUrl,
+              }
+            : d
+        )
+      : [];
+
     const profileResult = {
       id: data.id,
       fullName: data.full_name || data.fullName,
       header: data.header,
       bio: cleanBio,
-      avatar_url: data.avatar_url || data.avatarUrl || '',
-      documents: parsedDocs,
+      avatar_url: normalizePermanentSupabaseUrl(data.avatar_url || data.avatarUrl || ''),
+      documents: normalizedDocs,
       updated_at: data.updated_at,
     };
     cachedProfileData = profileResult;
@@ -1277,9 +1358,15 @@ export async function fetchMaterialsFromSupabaseTableWithStatus(
     if (error || !Array.isArray(data)) {
       return { data: cachedMaterialsData || [], ok: false };
     }
-    cachedMaterialsData = data;
+    const normalized = data.map((row: any) => ({
+      ...row,
+      preview_url: normalizePermanentSupabaseUrl(row.preview_url) || row.preview_url,
+      download_url: normalizePermanentSupabaseUrl(row.download_url) || row.download_url,
+      file_url: normalizePermanentSupabaseUrl(row.file_url) || row.file_url,
+    }));
+    cachedMaterialsData = normalized;
     lastMaterialsFetchTime = Date.now();
-    return { data, ok: true };
+    return { data: normalized, ok: true };
   } catch {
     return { data: cachedMaterialsData || [], ok: false };
   }
@@ -1299,9 +1386,7 @@ export async function fetchMaterialsFromSupabaseTable(force = false): Promise<an
  */
 export async function deleteMaterialFromSupabaseTable(materialId: string): Promise<boolean> {
   try {
-    try {
-      await getValidatedSession();
-    } catch {}
+    await getValidatedSession();
     const safeUuid = ensureValidUuid(materialId);
     const { error } = await supabase
       .from('materials')
@@ -1449,14 +1534,35 @@ export function subscribeToSupabaseRealtimeChat(callback: RealtimeChatCallback) 
 export const CHAT_REALTIME_BROADCAST_CHANNEL = 'fesline_portfolio_realtime_chat';
 
 let globalBroadcastChannel: any = null;
+const globalBroadcastListeners = new Set<(payload: any) => void>();
+
 export function getSharedChatBroadcastChannel() {
   if (!globalBroadcastChannel) {
     globalBroadcastChannel = supabase.channel(CHAT_REALTIME_BROADCAST_CHANNEL);
+    globalBroadcastChannel.on(
+      'broadcast',
+      { event: 'new_chat_message' },
+      (payload: any) => {
+        for (const listener of Array.from(globalBroadcastListeners)) {
+          try {
+            listener(payload);
+          } catch {}
+        }
+      }
+    );
     try {
       globalBroadcastChannel.subscribe();
     } catch {}
   }
   return globalBroadcastChannel;
+}
+
+export function addSharedChatBroadcastListener(listener: (payload: any) => void): () => void {
+  getSharedChatBroadcastChannel();
+  globalBroadcastListeners.add(listener);
+  return () => {
+    globalBroadcastListeners.delete(listener);
+  };
 }
 
 export async function broadcastSupabaseChatMessage(messagePayload: any): Promise<void> {
@@ -1582,9 +1688,9 @@ export async function uploadVisitorAvatarToSupabaseBucket(
     .getPublicUrl(storagePath);
 
   // Use publicUrl if upload succeeded, otherwise use fallback dataUrl/string
-  const publicUrl = (uploadSuccess && publicData?.publicUrl) 
-    ? publicData.publicUrl 
-    : (typeof fileOrBlobOrDataUrl === 'string' ? fileOrBlobOrDataUrl : (publicData?.publicUrl || ''));
+  const publicUrl = (uploadSuccess && publicData?.publicUrl)
+    ? normalizePermanentSupabaseUrl(publicData.publicUrl)
+    : (typeof fileOrBlobOrDataUrl === 'string' ? fileOrBlobOrDataUrl : normalizePermanentSupabaseUrl(publicData?.publicUrl || ''));
 
   return { publicUrl, storagePath };
 }
@@ -1605,13 +1711,17 @@ export async function saveVisitorProfileToSupabase(profile: {
       visitor_id: profile.visitor_id,
       display_name: profile.display_name || 'Visitor',
       role_subject: profile.role_subject || 'Visitor Direct Chat',
-      avatar_url: profile.avatar_url || '',
+      avatar_url: normalizePermanentSupabaseUrl(profile.avatar_url || ''),
       avatar_color: profile.avatar_color || 'bg-slate-700',
       updated_at: new Date().toISOString(),
     };
 
     const { error } = await supabase.from('visitor_profiles').upsert(payload, { onConflict: 'visitor_id' });
     if (error) {
+      if (isSupabaseAuthOrJwtError(error)) {
+        const { error: anonErr } = await publicAnonSupabase.from('visitor_profiles').upsert(payload, { onConflict: 'visitor_id' });
+        if (!anonErr) return true;
+      }
       console.error('[Supabase Visitor Profile Upsert Error]:', error);
       await resilientSupabaseUpsert('visitor_profiles', payload, 'visitor_id');
     }
@@ -1628,12 +1738,22 @@ export async function saveVisitorProfileToSupabase(profile: {
 export async function fetchVisitorProfileFromSupabase(visitorId: string): Promise<any | null> {
   if (!visitorId) return null;
   try {
-    const { data, error } = await supabase
-      .from('visitor_profiles')
-      .select('visitor_id, display_name, role_subject, avatar_url, avatar_color')
-      .eq('visitor_id', visitorId)
-      .limit(1)
-      .maybeSingle();
+    const { data, error } = await executePublicSupabaseRead(
+      () =>
+        supabase
+          .from('visitor_profiles')
+          .select('visitor_id, display_name, role_subject, avatar_url, avatar_color')
+          .eq('visitor_id', visitorId)
+          .limit(1)
+          .maybeSingle(),
+      () =>
+        publicAnonSupabase
+          .from('visitor_profiles')
+          .select('visitor_id, display_name, role_subject, avatar_url, avatar_color')
+          .eq('visitor_id', visitorId)
+          .limit(1)
+          .maybeSingle()
+    );
 
     if (error) {
       console.error('[Supabase Fetch Visitor Profile Error]:', error);
@@ -1644,7 +1764,7 @@ export async function fetchVisitorProfileFromSupabase(visitorId: string): Promis
     return {
       name: data.display_name || 'Visitor',
       roleOrCompany: data.role_subject || 'Visitor Direct Chat',
-      avatarUrl: data.avatar_url || '',
+      avatarUrl: normalizePermanentSupabaseUrl(data.avatar_url || ''),
       avatarColor: data.avatar_color || 'bg-slate-700',
     };
   } catch (err) {
@@ -1734,12 +1854,22 @@ export async function getOrFetchOwnerId(): Promise<string> {
       return uid;
     }
 
-    const { data } = await supabase
-      .from('profiles')
-      .select('id')
-      .order('updated_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const { data } = await executePublicSupabaseRead(
+      () =>
+        supabase
+          .from('profiles')
+          .select('id')
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      () =>
+        publicAnonSupabase
+          .from('profiles')
+          .select('id')
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+    );
 
     if (data?.id) {
       memoryCachedOwnerId = data.id;
@@ -1869,11 +1999,16 @@ export async function saveMessageAndConversationToSupabase(params: {
       basePayload.voice_note = message.voiceNote;
     }
 
-    // 1. Primary Message Insert Task (resilient against optional voice_note / status schema differences)
+    // 1. Primary Message Insert Task (resilient against optional voice_note / status / stale JWT differences)
     const messageInsertPromise = (async () => {
       let currentMsgPayload = { ...basePayload };
       for (let attempt = 0; attempt < 4; attempt++) {
-        const { error: msgError } = await retryDbCall(() => supabase.from('messages').insert(currentMsgPayload));
+        let { error: msgError } = await retryDbCall(() => supabase.from('messages').insert(currentMsgPayload));
+        if (msgError && !isOwnerSender && isSupabaseAuthOrJwtError(msgError)) {
+          const anonInsert = await retryDbCall(() => publicAnonSupabase.from('messages').insert(currentMsgPayload));
+          if (!anonInsert.error) return;
+          msgError = anonInsert.error;
+        }
         if (!msgError) return;
         const missingCol = extractMissingColumnFromError(msgError.message);
         if (missingCol && Object.prototype.hasOwnProperty.call(currentMsgPayload, missingCol)) {
@@ -1947,10 +2082,11 @@ export async function saveMessageAndConversationToSupabase(params: {
       );
     }
 
-    // Ensure profile + conversation exist reliably in Supabase before returning
+    // Ensure message insert & metadata complete cleanly; surface primary message write failures
     await Promise.all([messageInsertPromise, ...metaPromises]);
   } catch (err: any) {
-    console.warn('[saveMessageAndConversationToSupabase notice]:', err?.message || err);
+    console.error('[saveMessageAndConversationToSupabase error]:', err?.message || err);
+    throw err instanceof Error ? err : new Error(String(err?.message || err || 'Failed to persist chat message'));
   }
 
   // Broadcast across live channels & refresh local unread counter
@@ -2094,20 +2230,37 @@ export async function fetchUnreadMessagingCount(params: {
     if (params.isOwner) {
       const ownerId = await getOrFetchOwnerId();
       const [msgsRes, convsRes] = await Promise.all([
-        supabase
-          .from('messages')
-          .select('id, conversation_id, sender_id, status')
-          .eq('status', 'unseen')
-          .limit(300),
-        supabase
-          .from('conversations')
-          .select('id, visitor_id')
-          .limit(200),
+        executePublicSupabaseRead(
+          () =>
+            supabase
+              .from('messages')
+              .select('id, conversation_id, sender_id, status')
+              .eq('status', 'unseen')
+              .limit(300),
+          () =>
+            publicAnonSupabase
+              .from('messages')
+              .select('id, conversation_id, sender_id, status')
+              .eq('status', 'unseen')
+              .limit(300)
+        ),
+        executePublicSupabaseRead(
+          () =>
+            supabase
+              .from('conversations')
+              .select('id, visitor_id')
+              .limit(200),
+          () =>
+            publicAnonSupabase
+              .from('conversations')
+              .select('id, visitor_id')
+              .limit(200)
+        ),
       ]);
 
       const activeConvIds = new Set<string>();
       const hasConvTableData = Array.isArray(convsRes.data) && !convsRes.error;
-      if (hasConvTableData) {
+      if (Array.isArray(convsRes.data) && !convsRes.error) {
         convsRes.data.forEach((c: any) => {
           const cid = String(c?.id || '').trim();
           const vid = String(c?.visitor_id || '').trim();
@@ -2147,17 +2300,36 @@ export async function fetchUnreadMessagingCount(params: {
 
     const targetConvId = `conv_${cleanVId}`;
     const [msgsRes, convCheckRes] = await Promise.all([
-      supabase
-        .from('messages')
-        .select('id, sender_id, status')
-        .in('conversation_id', [targetConvId, cleanVId])
-        .eq('status', 'unseen')
-        .limit(100),
-      supabase
-        .from('conversations')
-        .select('id')
-        .in('id', [targetConvId, cleanVId])
-        .limit(5),
+      executePublicSupabaseRead(
+        () =>
+          supabase
+            .from('messages')
+            .select('id, sender_id, status')
+            .in('conversation_id', [targetConvId, cleanVId])
+            .eq('status', 'unseen')
+            .limit(100),
+        () =>
+          publicAnonSupabase
+            .from('messages')
+            .select('id, sender_id, status')
+            .in('conversation_id', [targetConvId, cleanVId])
+            .eq('status', 'unseen')
+            .limit(100)
+      ),
+      executePublicSupabaseRead(
+        () =>
+          supabase
+            .from('conversations')
+            .select('id')
+            .in('id', [targetConvId, cleanVId])
+            .limit(5),
+        () =>
+          publicAnonSupabase
+            .from('conversations')
+            .select('id')
+            .in('id', [targetConvId, cleanVId])
+            .limit(5)
+      ),
     ]);
 
     if (!convCheckRes.error && Array.isArray(convCheckRes.data) && convCheckRes.data.length === 0) {
@@ -2254,10 +2426,11 @@ export async function updateMessageInSupabase(
 ): Promise<boolean> {
   try {
     const safeId = ensureValidUuid(messageId);
+    const idCandidates = Array.from(new Set([messageId, safeId].filter(Boolean)));
     const { error } = await supabase
       .from('messages')
       .update({ content: newContent })
-      .or(`id.eq.${messageId},id.eq.${safeId}`);
+      .in('id', idCandidates);
 
     if (error) {
       console.warn('[Supabase update message notice]:', error.message || error);
@@ -2292,38 +2465,48 @@ export async function fetchConversationsJoinedFromSupabase(): Promise<any[]> {
   try {
     // 1. Fetch conversations joined with visitor_profiles ordered by visitor_id, last_message_at desc
     let convsData: any[] = [];
-    try {
-      const { data, error } = await supabase
-        .from('conversations')
-        .select('*, visitor_profiles(*)')
-        .order('visitor_id')
-        .order('last_message_at', { ascending: false });
-
-      if (!error && data && Array.isArray(data)) {
-        convsData = data;
-      } else {
-        const { data: cData } = await supabase
+    const { data: joinedData, error: joinedErr } = await executePublicSupabaseRead(
+      () =>
+        supabase
           .from('conversations')
-          .select('*')
+          .select('*, visitor_profiles(*)')
           .order('visitor_id')
-          .order('last_message_at', { ascending: false });
-        if (cData && Array.isArray(cData)) convsData = cData;
-      }
-    } catch {
-      const { data: cData } = await supabase
-        .from('conversations')
-        .select('*')
-        .order('visitor_id')
-        .order('last_message_at', { ascending: false });
-      if (cData && Array.isArray(cData)) convsData = cData;
+          .order('last_message_at', { ascending: false }),
+      () =>
+        publicAnonSupabase
+          .from('conversations')
+          .select('*, visitor_profiles(*)')
+          .order('visitor_id')
+          .order('last_message_at', { ascending: false })
+    );
+
+    if (!joinedErr && Array.isArray(joinedData)) {
+      convsData = joinedData;
+    } else {
+      const { data: plainData } = await executePublicSupabaseRead(
+        () =>
+          supabase
+            .from('conversations')
+            .select('*')
+            .order('visitor_id')
+            .order('last_message_at', { ascending: false }),
+        () =>
+          publicAnonSupabase
+            .from('conversations')
+            .select('*')
+            .order('visitor_id')
+            .order('last_message_at', { ascending: false })
+      );
+      if (Array.isArray(plainData)) convsData = plainData;
     }
 
     // 2. Fetch visitor_profiles fallback
     let profilesMap: Record<string, any> = {};
     try {
-      const { data: profiles } = await supabase
-        .from('visitor_profiles')
-        .select('*');
+      const { data: profiles } = await executePublicSupabaseRead(
+        () => supabase.from('visitor_profiles').select('*'),
+        () => publicAnonSupabase.from('visitor_profiles').select('*')
+      );
 
       if (profiles && Array.isArray(profiles)) {
         for (const p of profiles) {
@@ -2352,7 +2535,7 @@ export async function fetchConversationsJoinedFromSupabase(): Promise<any[]> {
 
         const displayName = vProfile.display_name || vProfile.name || c.visitor_name || c.custom_name || c.default_label || 'Visitor';
         const roleSubject = vProfile.role_subject || vProfile.roleOrCompany || c.role_or_company || 'Visitor Inquiry';
-        const avatarUrl = vProfile.avatar_url || vProfile.avatarUrl || c.avatar_url || '';
+        const avatarUrl = normalizePermanentSupabaseUrl(vProfile.avatar_url || vProfile.avatarUrl || c.avatar_url || '');
         const avatarColor = vProfile.avatar_color || vProfile.avatarColor || c.avatar_color || 'bg-slate-700';
 
         const canonicalId = c.id && c.id.startsWith('conv_') ? c.id : `conv_${normVId}`;
@@ -2433,20 +2616,16 @@ export function subscribeToGlobalOwnerInbox(params: {
       )
       .subscribe();
 
-    // Also attach to shared broadcast channel so cross-party broadcasts are immediately delivered
-    const broadcastChan = getSharedChatBroadcastChannel();
-    broadcastChan.on(
-      'broadcast',
-      { event: 'new_chat_message' },
-      (payload: any) => {
-        if (payload?.payload?.message) {
-          onNewMessage(payload.payload.message, payload.payload.conversationId);
-        }
+    // Also attach to shared broadcast channel cleanly via tracked listener set
+    const removeBroadcastListener = addSharedChatBroadcastListener((payload: any) => {
+      if (payload?.payload?.message) {
+        onNewMessage(payload.payload.message, payload.payload.conversationId);
       }
-    );
+    });
 
     return () => {
-      supabase.removeChannel(channel);
+      removeBroadcastListener();
+      supabase.removeChannel(channel).catch(() => {});
     };
   } catch (err) {
     console.error('[Global Owner Inbox Subscription Error]:', err);
@@ -2497,20 +2676,15 @@ export function subscribeToSupabaseMessagesRealtime(params: {
       )
       .subscribe();
 
-    // Also attach to shared broadcast channel so cross-party broadcasts are immediately delivered
-    const broadcastChan = getSharedChatBroadcastChannel();
-    broadcastChan.on(
-      'broadcast',
-      { event: 'new_chat_message' },
-      (payload: any) => {
-        if (payload?.payload?.message) {
-          onNewMessage(payload.payload.message, payload.payload.conversationId);
-        }
+    const removeBroadcastListener = addSharedChatBroadcastListener((payload: any) => {
+      if (payload?.payload?.message) {
+        onNewMessage(payload.payload.message, payload.payload.conversationId);
       }
-    );
+    });
 
     return () => {
-      supabase.removeChannel(channel);
+      removeBroadcastListener();
+      supabase.removeChannel(channel).catch(() => {});
     };
   } catch (err) {
     console.error('[Supabase Realtime Messages Subscription Error]:', err);

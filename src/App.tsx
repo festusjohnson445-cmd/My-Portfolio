@@ -144,7 +144,9 @@ export default function App() {
     const {
       data: { subscription },
     } = onSupabaseAuthStateChange((event, session) => {
-      void syncSessionAuth(event, session);
+      window.setTimeout(() => {
+        void syncSessionAuth(event, session);
+      }, 0);
     });
 
     supabase.auth
@@ -320,14 +322,33 @@ export default function App() {
       }, 120);
     }
 
+    let lastOnlineRefreshAt = 0;
+    const handleOnlineRecovery = () => {
+      const now = Date.now();
+      if (now - lastOnlineRefreshAt < 15_000) return;
+      lastOnlineRefreshAt = now;
+      syncGlobalProfileWithServer(true).catch(() => {});
+      Promise.allSettled([
+        fetchProjectsFromSupabase(isOwner, true),
+        fetchArticlesFromSupabase(isOwner, true),
+        fetchExperiencesFromSupabase(true),
+        fetchPublicationsFromSupabase(true),
+        fetchAchievementsFromSupabase(true),
+        fetchPublishedGeneratedDocuments(),
+        prewarmEngineeringHubDocuments(),
+      ]).catch(() => {});
+    };
+
     const onPopOrHash = () => syncFromWindowLocation(true);
     window.addEventListener('popstate', onPopOrHash);
     window.addEventListener('hashchange', onPopOrHash);
+    window.addEventListener('online', handleOnlineRecovery);
     return () => {
       window.removeEventListener('popstate', onPopOrHash);
       window.removeEventListener('hashchange', onPopOrHash);
+      window.removeEventListener('online', handleOnlineRecovery);
     };
-  }, [initialRoute.sectionId]);
+  }, [initialRoute.sectionId, isOwner]);
 
   // Keep page-level SEO / Open Graph metadata synced when not inside an individual project/article detail view
   useEffect(() => {
