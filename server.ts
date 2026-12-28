@@ -38,6 +38,14 @@ import {
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Baseline safe HTTP headers (no X-Frame-Options: DENY so preview iframe works cleanly)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  next();
+});
+
 // Instant health check endpoint
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -49,20 +57,22 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Enable Gzip and Brotli compression for fast loading and reduced bandwidth
-app.use(compression({
-  threshold: 1024,
-  level: 6,
-  filter: (req, res) => {
-    if (
-      req.headers['x-no-compression'] ||
-      req.path.startsWith('/api/media/video/chunk')
-    ) {
-      return false;
+// Enable Gzip and Brotli compression outside Vercel (Vercel compresses responses at the edge)
+if (process.env.VERCEL !== '1') {
+  app.use(compression({
+    threshold: 1024,
+    level: 6,
+    filter: (req, res) => {
+      if (
+        req.headers['x-no-compression'] ||
+        req.path.startsWith('/api/media/video/chunk')
+      ) {
+        return false;
+      }
+      return compression.filter(req, res);
     }
-    return compression.filter(req, res);
-  }
-}));
+  }));
+}
 
 // Set 300MB payload limit to handle large PDF books, complex technical drawings, and 3D CAD models
 app.use(express.json({ limit: '300mb' }));
@@ -190,6 +200,110 @@ function decodeJwtPayload(token: string): Record<string, any> | null {
   }
 }
 
+function cleanServerEnvValue(raw?: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
+function getTrustedServerSupabaseConfig() {
+  const rawUrl = cleanServerEnvValue(
+    process.env.VITE_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    MEDIA_RELAY_DEFAULT_URL
+  ).replace(/\/+$/, '');
+  const supabaseUrl = /^https:\/\//i.test(rawUrl) ? rawUrl : MEDIA_RELAY_DEFAULT_URL;
+  const anonKey =
+    cleanServerEnvValue(
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      MEDIA_RELAY_DEFAULT_ANON_KEY
+    ) || MEDIA_RELAY_DEFAULT_ANON_KEY;
+  return { supabaseUrl, anonKey };
+}
+
+function isSafeId(val: unknown): val is string {
+  return typeof val === 'string' && /^[a-zA-Z0-9._:-]{1,160}$/.test(val.trim());
+}
+
+// Same-origin Supabase relay (strictly locked to trusted server-configured Supabase HTTPS origin, auth/v1 and rest/v1 only)
+app.all('/api/supabase-relay/*', async (req, res) => {
+  const subPath = String((req.params as any)[0] || '').replace(/^\/+/, '');
+  if (
+    !subPath ||
+    subPath.includes('..') ||
+    subPath.includes('\\') ||
+    subPath.includes('@') ||
+    !(subPath.startsWith('auth/v1/') || subPath.startsWith('rest/v1/'))
+  ) {
+    return res.status(403).json({ error: 'relay_path_forbidden', message: 'Relay path is not permitted.' });
+  }
+
+  const { supabaseUrl, anonKey } = getTrustedServerSupabaseConfig();
+  const qIdx = (req.originalUrl || req.url || '').indexOf('?');
+  const rawSearch = qIdx >= 0 ? (req.originalUrl || req.url || '').slice(qIdx) : '';
+  const targetUrl = `${supabaseUrl}/${subPath}${rawSearch}`;
+
+  const forwardHeaders: Record<string, string> = {
+    apikey: String(req.headers['apikey'] || anonKey).trim() || anonKey,
+    Accept: String(req.headers['accept'] || 'application/json'),
+  };
+  const incomingAuth = String(req.headers['authorization'] || '').trim();
+  if (
+    incomingAuth.startsWith('Bearer ') &&
+    !incomingAuth.slice(7).trim().startsWith('sb_publishable_') &&
+    !incomingAuth.slice(7).trim().startsWith('sb_secret_')
+  ) {
+    forwardHeaders['Authorization'] = incomingAuth;
+  }
+  if (req.headers['content-type']) {
+    forwardHeaders['Content-Type'] = String(req.headers['content-type']);
+  }
+  if (req.headers['prefer']) {
+    forwardHeaders['Prefer'] = String(req.headers['prefer']);
+  }
+  if (req.headers['range']) {
+    forwardHeaders['Range'] = String(req.headers['range']);
+  }
+  if (req.headers['accept-profile']) {
+    forwardHeaders['Accept-Profile'] = String(req.headers['accept-profile']);
+  }
+  if (req.headers['content-profile']) {
+    forwardHeaders['Content-Profile'] = String(req.headers['content-profile']);
+  }
+
+  const method = String(req.method || 'GET').toUpperCase();
+  const hasBody = !['GET', 'HEAD', 'OPTIONS'].includes(method) && req.body !== undefined;
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method,
+      headers: forwardHeaders,
+      body: hasBody
+        ? typeof req.body === 'string'
+          ? req.body
+          : Buffer.isBuffer(req.body)
+          ? new Uint8Array(req.body)
+          : JSON.stringify(req.body)
+        : undefined,
+      redirect: 'error',
+      signal: AbortSignal.timeout(12_000),
+    });
+    const contentType = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+    const contentRange = upstream.headers.get('content-range');
+    res.setHeader('Content-Type', contentType);
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+    const bodyBuf = Buffer.from(await upstream.arrayBuffer());
+    return res.status(upstream.status).send(bodyBuf);
+  } catch {
+    return res.status(503).json({
+      error: 'relay_upstream_unavailable',
+      message: 'Authentication or database service is temporarily unreachable.',
+    });
+  }
+});
+
 async function verifyAdminAal2Request(req: express.Request): Promise<
   | { ok: true; uid: string; email: string }
   | { ok: false; status: number; message: string }
@@ -215,15 +329,7 @@ async function verifyAdminAal2Request(req: express.Request): Promise<
     };
   }
 
-  const supabaseUrl = (
-    process.env.VITE_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    MEDIA_RELAY_DEFAULT_URL
-  ).replace(/\/+$/, '');
-  const anonKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    MEDIA_RELAY_DEFAULT_ANON_KEY;
+  const { supabaseUrl, anonKey } = getTrustedServerSupabaseConfig();
 
   try {
     const resp = await fetch(`${supabaseUrl}/auth/v1/user`, {
@@ -333,6 +439,12 @@ function broadcastChats(conversationsList: any[], deletedId?: string): void {
 // 1. REAL-TIME CHAT & INQUIRY STREAM (SSE)
 // =================================================================
 app.get('/api/chats/stream', async (req, res) => {
+  const scopedConvId = String(req.query.conversationId || '').trim();
+  const adminCheck = req.headers.authorization ? await verifyAdminAal2Request(req) : { ok: false as const, status: 401, message: '' };
+  if (!adminCheck.ok && !isSafeId(scopedConvId)) {
+    return res.status(401).json({ success: false, message: 'Admin authentication or scoped conversationId required.' });
+  }
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -340,12 +452,17 @@ app.get('/api/chats/stream', async (req, res) => {
 
   try {
     const currentChats = await getConversationsFromDb();
-    res.write(`data: ${JSON.stringify({ type: 'init', conversations: currentChats })}\n\n`);
-  } catch (err) {
+    const visibleChats = adminCheck.ok
+      ? currentChats
+      : currentChats.filter((c: any) => c.id === scopedConvId);
+    res.write(`data: ${JSON.stringify({ type: 'init', conversations: visibleChats })}\n\n`);
+  } catch {
     res.write(`data: ${JSON.stringify({ type: 'init', conversations: [] })}\n\n`);
   }
 
-  chatSseClients.add(res);
+  if (adminCheck.ok) {
+    chatSseClients.add(res);
+  }
 
   const heartbeat = setInterval(() => {
     try {
@@ -366,16 +483,29 @@ app.get('/api/chats/stream', async (req, res) => {
 // 2. CHATS & INQUIRIES API (CLOUDSQL PERSISTED)
 // =================================================================
 
-// Get all chats & inquiries for real-time sync between visitors and owner
-app.get(['/api/chats', '/api/conversations'], async (_req, res) => {
+// Get chats: admin AAL2 sees all threads; visitors must specify their own conversationId
+app.get(['/api/chats', '/api/conversations'], async (req, res) => {
   try {
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    const scopedConvId = String(req.query.conversationId || '').trim();
+    const adminCheck = req.headers.authorization ? await verifyAdminAal2Request(req) : { ok: false as const, status: 401, message: '' };
+    if (!adminCheck.ok && !isSafeId(scopedConvId)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Admin session or valid conversationId is required.',
+      });
+    }
+
     const chats = await getConversationsFromDb();
     const deletedIds = await getDeletedConversationIdsFromDb();
+    const visibleChats = adminCheck.ok
+      ? chats
+      : chats.filter((c: any) => c.id === scopedConvId);
+
     res.json({
       success: true,
-      conversations: chats,
-      deletedIds: Array.from(deletedIds),
+      conversations: visibleChats,
+      deletedIds: adminCheck.ok ? Array.from(deletedIds) : [],
     });
   } catch (err: any) {
     console.error('Error fetching chats from db:', err);
@@ -386,9 +516,15 @@ app.get(['/api/chats', '/api/conversations'], async (_req, res) => {
 // Send a single message with instant database persistence & SSE broadcast
 app.post('/api/chats/send', async (req, res) => {
   try {
-    const { conversationId, message, conversationMetadata } = req.body;
-    if (!conversationId || !message) {
-      return res.status(400).json({ success: false, message: 'Missing conversationId or message' });
+    const { conversationId, message, conversationMetadata } = req.body || {};
+    if (!isSafeId(conversationId) || !message || typeof message !== 'object') {
+      return res.status(400).json({ success: false, message: 'Missing or invalid conversationId or message' });
+    }
+    if (message.sender === 'owner') {
+      const auth = await verifyAdminAal2Request(req);
+      if (!auth.ok) {
+        return res.status(auth.status).json({ success: false, message: auth.message });
+      }
     }
 
     const chats = await getConversationsFromDb();
@@ -480,10 +616,10 @@ app.post('/api/chats/visitor-profile', async (req, res) => {
   }
 });
 
-// Update or save chats batch (messages, attachments)
-app.post('/api/chats', async (req, res) => {
+// Update or save chats batch (Admin AAL2 required to prevent unauthenticated overwrite/wipe)
+app.post('/api/chats', requireAdminAal2, async (req, res) => {
   try {
-    const { conversations: incoming, overwrite } = req.body;
+    const { conversations: incoming, overwrite } = req.body || {};
     if (Array.isArray(incoming)) {
       const finalChats = await saveConversationsBatchToDb(incoming, Boolean(overwrite));
       broadcastChats(finalChats);
@@ -500,6 +636,9 @@ app.post('/api/chats', async (req, res) => {
 app.delete('/api/chats/:id', requireAdminAal2, async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isSafeId(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid conversation id' });
+    }
     await deleteConversationFromDb(id);
     const updated = await getConversationsFromDb();
     broadcastChats(updated, id);
@@ -510,12 +649,15 @@ app.delete('/api/chats/:id', requireAdminAal2, async (req, res) => {
   }
 });
 
-// Update or edit a specific message within a conversation
-app.patch('/api/chats/:convId/messages/:msgId', async (req, res) => {
+// Update or edit a specific message within a conversation (Admin AAL2 required)
+app.patch('/api/chats/:convId/messages/:msgId', requireAdminAal2, async (req, res) => {
   try {
     const { convId, msgId } = req.params;
-    const { text, content } = req.body;
-    await updateMessageInDb(convId, msgId, text || content || '');
+    if (!isSafeId(convId) || !isSafeId(msgId)) {
+      return res.status(400).json({ success: false, message: 'Invalid conversation or message id' });
+    }
+    const { text, content } = req.body || {};
+    await updateMessageInDb(convId, msgId, String(text ?? content ?? ''));
     const updated = await getConversationsFromDb();
     broadcastChats(updated);
     res.json({ success: true, conversations: updated, updatedMessageId: msgId });
@@ -525,10 +667,13 @@ app.patch('/api/chats/:convId/messages/:msgId', async (req, res) => {
   }
 });
 
-// Delete a specific message within a conversation
-app.delete('/api/chats/:convId/messages/:msgId', async (req, res) => {
+// Delete a specific message within a conversation (Admin AAL2 required)
+app.delete('/api/chats/:convId/messages/:msgId', requireAdminAal2, async (req, res) => {
   try {
     const { convId, msgId } = req.params;
+    if (!isSafeId(convId) || !isSafeId(msgId)) {
+      return res.status(400).json({ success: false, message: 'Invalid conversation or message id' });
+    }
     await deleteMessageFromDb(convId, msgId);
     const updated = await getConversationsFromDb();
     broadcastChats(updated);
@@ -1008,7 +1153,7 @@ app.get('/api/documents/proxy', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Only HTTPS document URLs are permitted.' });
     }
 
-    const configuredSupaUrl = (
+    const configuredSupaUrl = cleanServerEnvValue(
       process.env.VITE_SUPABASE_URL ||
       process.env.SUPABASE_URL ||
       MEDIA_RELAY_DEFAULT_URL
@@ -1019,7 +1164,9 @@ app.get('/api/documents/proxy', async (req, res) => {
       'storage.googleapis.com',
     ]);
     try {
-      allowedHosts.add(new URL(configuredSupaUrl).hostname.toLowerCase());
+      if (/^https:\/\//i.test(configuredSupaUrl)) {
+        allowedHosts.add(new URL(configuredSupaUrl).hostname.toLowerCase());
+      }
     } catch {}
 
     const host = parsed.hostname.toLowerCase();
@@ -1539,31 +1686,30 @@ function runMulterSingle(
 }
 
 function resolveSupabaseHeaders(req: express.Request) {
-  const trustedUrl = (
-    process.env.VITE_SUPABASE_URL ||
-    process.env.SUPABASE_URL ||
-    DEFAULT_SUPABASE_URL
-  ).replace(/\/+$/, '');
+  const { supabaseUrl: trustedUrl, anonKey: trustedAnonKey } = getTrustedServerSupabaseConfig();
   const requestedUrl = String(req.headers['x-supabase-url'] || '').trim().replace(/\/+$/, '');
   const supabaseUrl = requestedUrl === trustedUrl ? requestedUrl : trustedUrl;
 
-  const trustedAnonKey =
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    DEFAULT_SUPABASE_ANON_KEY;
   const anonKey =
     supabaseUrl === trustedUrl && req.headers['x-supabase-anon-key']
-      ? String(req.headers['x-supabase-anon-key'])
+      ? cleanServerEnvValue(String(req.headers['x-supabase-anon-key'])) || trustedAnonKey
       : trustedAnonKey;
 
-  const incomingAuth = req.headers.authorization;
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const incomingAuth = String(req.headers.authorization || '').trim();
+  const incomingToken = incomingAuth.startsWith('Bearer ') ? incomingAuth.slice(7).trim() : '';
+  const serviceRoleKey = cleanServerEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
   const authHeader =
-    incomingAuth && incomingAuth.startsWith('Bearer ')
-      ? incomingAuth
-      : serviceRoleKey
+    incomingToken &&
+    !incomingToken.startsWith('sb_publishable_') &&
+    !incomingToken.startsWith('sb_secret_')
+      ? `Bearer ${incomingToken}`
+      : serviceRoleKey &&
+        !serviceRoleKey.startsWith('sb_publishable_') &&
+        !serviceRoleKey.startsWith('sb_secret_')
       ? `Bearer ${serviceRoleKey}`
-      : `Bearer ${anonKey}`;
+      : anonKey && !anonKey.startsWith('sb_publishable_') && !anonKey.startsWith('sb_secret_')
+      ? `Bearer ${anonKey}`
+      : '';
 
   return { supabaseUrl, anonKey, authHeader, serviceRoleKey };
 }
@@ -1844,7 +1990,18 @@ app.post('/api/media/upload-to-bucket', async (req, res) => {
   const bucket = (['projects', 'articles', 'materials', 'avatars'].includes(rawBucket)
     ? rawBucket
     : 'articles') as 'projects' | 'articles' | 'materials' | 'avatars';
-  const explicitPath = String(req.body?.storagePath || '').replace(/^\/+/, '');
+  const rawExplicitPath = String(req.body?.storagePath || '').trim().replace(/^\/+/, '');
+  if (
+    rawExplicitPath &&
+    (rawExplicitPath.includes('..') ||
+      rawExplicitPath.includes('\\') ||
+      rawExplicitPath.includes('//') ||
+      rawExplicitPath.includes('@') ||
+      /[\x00-\x1f\x7f]/.test(rawExplicitPath))
+  ) {
+    return res.status(400).json({ success: false, message: 'Invalid storagePath specified.' });
+  }
+  const explicitPath = rawExplicitPath;
   const folderPrefix = String(req.body?.folderPrefix || 'uploads').replace(/[^a-zA-Z0-9_/-]/g, '_');
   const contentType = String(req.body?.contentType || file.mimetype || 'application/octet-stream');
   const cleanName = (file.originalname || `upload_${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -2341,7 +2498,8 @@ app.post('/api/media/optimize-image', async (req, res) => {
       }
     }
 
-    const sharpMod = await import('sharp');
+    const sharpPkg = 'sharp';
+    const sharpMod = await import(/* @vite-ignore */ sharpPkg);
     const sharpFn = sharpMod.default || (sharpMod as any);
     const rotated = sharpFn(rawBuffer, { failOn: 'none' }).rotate();
     const meta = await rotated.metadata().catch(() => ({ width: 1600, height: 900 }));
@@ -2672,8 +2830,8 @@ app.post('/api/media/jobs/:jobId/retry', requireAdminAal2, (req, res) => {
   return res.status(202).json({ success: true, job: serializePublicJob(job) });
 });
 
-// Cancel active background video optimization job or upload session immediately
-app.post('/api/media/jobs/:jobId/cancel', async (req, res) => {
+// Cancel active background video optimization job or upload session immediately (Admin AAL2 required)
+app.post('/api/media/jobs/:jobId/cancel', requireAdminAal2, async (req, res) => {
   const session = loadSession(req.params.jobId);
   if (session) {
     removeSessionMeta(req.params.jobId);

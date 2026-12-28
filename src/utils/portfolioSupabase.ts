@@ -467,6 +467,27 @@ export interface CareerStudioConfig {
   forms: Record<CareerStudioCategoryKey, CareerStudioCategoryFormConfig>;
 }
 
+export interface SeasonalAnimationPresetItem {
+  id: string;
+  season: 'christmas' | 'new_year' | 'custom';
+  name: string;
+  description: string;
+  effect: 'snowfall' | 'fairy_lights' | 'golden_stars' | 'fireworks' | 'confetti' | 'midnight_sparkles' | 'custom_asset';
+  assetUrl?: string;
+  assetType?: 'json' | 'gif' | 'webp' | 'png' | 'svg';
+  intensity?: 'subtle' | 'medium' | 'festive';
+  color?: string;
+  isCustom?: boolean;
+}
+
+export interface SeasonalAnimationConfig {
+  enabled: boolean;
+  activeAnimationId: string;
+  intensity: 'subtle' | 'medium' | 'festive';
+  customAnimations: SeasonalAnimationPresetItem[];
+  respectReducedMotion: boolean;
+}
+
 export interface WebsiteAppearanceConfig {
   activeThemeId: string;
   storedThemes: StoredThemePreset[];
@@ -480,6 +501,7 @@ export interface WebsiteAppearanceConfig {
   footerConfig: FooterConfig;
   commentStyleConfig: CommentStyleConfig;
   careerStudioConfig: CareerStudioConfig;
+  seasonalAnimationConfig: SeasonalAnimationConfig;
 }
 
 export interface WebsiteSettings {
@@ -498,16 +520,16 @@ export const BUILT_IN_THEMES: StoredThemePreset[] = [
   {
     id: 'classic-slate',
     name: 'Fesline Classic Slate',
-    description: 'Signature steel slate blue canvas with crisp cyan engineering accents',
-    pageBg: '#dce1e8',
-    surfaceBg: '#edf2f8',
+    description: 'Signature steel slate blue canvas with crisp cyan engineering accents (5% deeper tone)',
+    pageBg: '#cdd4de',
+    surfaceBg: '#e6ecf4',
     cardBg: '#ffffff',
     textColor: '#0f172a',
     mutedTextColor: '#475569',
     accentColor: '#164e63',
-    borderColor: '#b8c6d4',
-    footerBg: '#d2d8e1',
-    navbarBg: 'rgba(214, 220, 228, 0.95)',
+    borderColor: '#a9b8c8',
+    footerBg: '#c3cbd6',
+    navbarBg: 'rgba(199, 206, 217, 0.96)',
     isDark: false,
   },
   {
@@ -673,6 +695,71 @@ export const DEFAULT_HOMEPAGE_CONFIG: HomepageConfig = {
   },
 };
 
+export const BUILT_IN_SEASONAL_ANIMATIONS: SeasonalAnimationPresetItem[] = [
+  {
+    id: 'xmas-snowfall',
+    season: 'christmas',
+    name: 'Soft Winter Snowfall',
+    description: 'Gentle drifting snowflakes with low CPU overhead across the viewport',
+    effect: 'snowfall',
+    color: '#ffffff',
+    intensity: 'medium',
+  },
+  {
+    id: 'xmas-fairy-lights',
+    season: 'christmas',
+    name: 'Twinkling Fairy Lights',
+    description: 'Warm festive string lights softly glowing along the top header edge',
+    effect: 'fairy_lights',
+    color: '#fbbf24',
+    intensity: 'medium',
+  },
+  {
+    id: 'xmas-golden-stars',
+    season: 'christmas',
+    name: 'Golden Winter Stars',
+    description: 'Subtle champagne and crimson starlight accents floating gently',
+    effect: 'golden_stars',
+    color: '#f59e0b',
+    intensity: 'subtle',
+  },
+  {
+    id: 'ny-fireworks',
+    season: 'new_year',
+    name: 'Champagne Fireworks',
+    description: 'Rhythmic golden and cyan firework bursts celebrating the New Year',
+    effect: 'fireworks',
+    color: '#38bdf8',
+    intensity: 'medium',
+  },
+  {
+    id: 'ny-confetti',
+    season: 'new_year',
+    name: 'Celebration Confetti',
+    description: 'Crisp metallic ribbons drifting down smoothly across the screen',
+    effect: 'confetti',
+    color: '#facc15',
+    intensity: 'medium',
+  },
+  {
+    id: 'ny-midnight-sparkles',
+    season: 'new_year',
+    name: 'Midnight Sparkles',
+    description: 'Refined silver and gold stardust twinkling in the background',
+    effect: 'midnight_sparkles',
+    color: '#e2e8f0',
+    intensity: 'subtle',
+  },
+];
+
+export const DEFAULT_SEASONAL_ANIMATION_CONFIG: SeasonalAnimationConfig = {
+  enabled: false,
+  activeAnimationId: 'xmas-snowfall',
+  intensity: 'medium',
+  customAnimations: [],
+  respectReducedMotion: true,
+};
+
 export const DEFAULT_APPEARANCE_CONFIG: WebsiteAppearanceConfig = {
   activeThemeId: 'classic-slate',
   storedThemes: BUILT_IN_THEMES,
@@ -681,6 +768,7 @@ export const DEFAULT_APPEARANCE_CONFIG: WebsiteAppearanceConfig = {
   cardAnimationEnabled: true,
   heroBackgroundImageUrl: '',
   homepageConfig: DEFAULT_HOMEPAGE_CONFIG,
+  seasonalAnimationConfig: DEFAULT_SEASONAL_ANIMATION_CONFIG,
   projectsArticlesConfig: {
     customSections: [],
     innerLayout: {
@@ -3743,6 +3831,26 @@ function mergeAppearanceConfig(raw?: Partial<WebsiteAppearanceConfig> | null): W
         allowVisitorPublish: rawCs.allowVisitorPublish ?? def.allowVisitorPublish,
         showPublishedShowcase: rawCs.showPublishedShowcase ?? def.showPublishedShowcase,
         forms: mergedForms,
+      };
+    })(),
+    seasonalAnimationConfig: (() => {
+      const rawSeasonal = (src.seasonalAnimationConfig || {}) as Partial<SeasonalAnimationConfig>;
+      const customList = Array.isArray(rawSeasonal.customAnimations)
+        ? rawSeasonal.customAnimations.filter((item) => item && typeof item.id === 'string' && typeof item.name === 'string')
+        : [];
+      return {
+        enabled: Boolean(rawSeasonal.enabled ?? DEFAULT_SEASONAL_ANIMATION_CONFIG.enabled),
+        activeAnimationId:
+          typeof rawSeasonal.activeAnimationId === 'string' && rawSeasonal.activeAnimationId.trim()
+            ? rawSeasonal.activeAnimationId.trim()
+            : DEFAULT_SEASONAL_ANIMATION_CONFIG.activeAnimationId,
+        intensity:
+          rawSeasonal.intensity === 'subtle' || rawSeasonal.intensity === 'festive' || rawSeasonal.intensity === 'medium'
+            ? rawSeasonal.intensity
+            : DEFAULT_SEASONAL_ANIMATION_CONFIG.intensity,
+        customAnimations: customList,
+        respectReducedMotion:
+          rawSeasonal.respectReducedMotion ?? DEFAULT_SEASONAL_ANIMATION_CONFIG.respectReducedMotion,
       };
     })(),
   };

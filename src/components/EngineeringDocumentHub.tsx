@@ -1666,125 +1666,79 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
               return (
                 <article
                   key={doc.id}
-                  onClick={() => openPreviewModal(doc)}
-                  className="group bg-white rounded-xl border border-[#b8c6d4] hover:border-cyan-700 shadow-xs hover:shadow-md transition-all flex flex-col justify-between overflow-hidden relative cursor-pointer"
+                  className="group bg-white rounded-xl border border-[#b8c6d4] hover:border-cyan-800/70 shadow-xs hover:shadow-md transition-all flex flex-col justify-between overflow-hidden relative"
                 >
                   <div>
-                    {/* Card Top: Full-Bleed First Page Preview Thumbnail */}
-                    {(() => {
-                      const isPdfFile =
-                        doc.fileType?.toUpperCase() === 'PDF' ||
-                        Boolean(doc.fileName && /\.pdf$/i.test(doc.fileName));
-                      const canPreview =
-                        Boolean(doc.previewUrl && !isMockDrawingPreview(doc.previewUrl)) || isPdfFile;
-                      return (
-                        <div className="relative w-full aspect-[4/4.2] bg-white overflow-hidden border-b border-slate-200 p-0">
-                          <EngineeringHubPdfCardThumbnail doc={doc} />
+                    {/* Card Top: Inline First Page Preview Thumbnail (No popup on click) */}
+                    <div className="relative w-full aspect-[4/4.2] bg-white overflow-hidden border-b border-slate-200 p-0">
+                      <EngineeringHubPdfCardThumbnail doc={doc} />
 
-                          {/* Format & Size Badge */}
-                          <div className="absolute top-2 left-2 flex items-center gap-1">
-                            <span className="px-1.5 py-0.5 rounded bg-white/95 backdrop-blur-xs border border-cyan-300 text-cyan-900 text-[9px] font-mono font-bold shadow-2xs">
-                              {doc.fileType}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded bg-white/95 backdrop-blur-xs border border-slate-300 text-slate-700 text-[9px] font-mono font-semibold shadow-2xs">
-                              {doc.fileSize}
-                            </span>
-                          </div>
+                      {/* Format & Size subtle corner marker */}
+                      <div className="absolute top-2 left-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/95 backdrop-blur-xs border border-slate-200 text-[9.5px] font-mono text-slate-800 shadow-2xs pointer-events-none">
+                        <span className="font-bold text-cyan-900">{doc.fileType}</span>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="tabular-nums text-slate-600">{doc.fileSize}</span>
+                      </div>
+                    </div>
 
-                          {/* Preview Button */}
-                          {canPreview && (
-                            <div className="absolute top-2 right-2">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openPreviewModal(doc);
-                                }}
-                                className="p-1 rounded-md bg-white/95 hover:bg-cyan-50 text-slate-600 hover:text-cyan-800 border border-slate-300 transition-colors shadow-2xs cursor-pointer"
-                                title="Preview Document"
-                              >
-                                <Eye className="w-3 h-3" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                    {/* Card Middle: Content & Metadata (Matches Projects Card Structure) */}
-                    <div className="p-2.5 sm:p-3 space-y-1.5">
-                      <div className="flex items-center justify-between gap-1.5 text-[9.5px]">
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-950 font-bold flex items-center gap-1 min-w-0 truncate">
+                    {/* Card Middle: Clean Aligned Content & Unboxed Metadata */}
+                    <div className="p-3 space-y-2 text-left">
+                      <div className="flex items-center justify-between gap-2 text-[10.5px] text-slate-600">
+                        <span className="inline-flex items-center gap-1 font-semibold text-cyan-950 min-w-0 truncate">
                           {getCategoryIcon(doc.category)}
                           <span className="truncate">{doc.category || 'Document'}</span>
                         </span>
-                        <span className="text-[9px] text-slate-500 font-sans shrink-0">
+                        <span className="text-[10px] text-slate-500 tabular-nums shrink-0">
                           {doc.uploadDate}
                         </span>
                       </div>
 
                       {displayTitle && (
-                        <h3 className="text-xs sm:text-[13px] font-bold text-slate-950 group-hover:text-cyan-800 transition-colors line-clamp-2 leading-snug text-center">
+                        <h3 className="text-[13px] font-bold text-slate-950 group-hover:text-cyan-900 transition-colors line-clamp-2 leading-snug">
                           {displayTitle}
                         </h3>
                       )}
 
-                      {(doc.level || doc.department || doc.institution) && (
-                        <div className="flex flex-wrap items-center justify-center gap-1 text-[9px] font-mono">
-                          {doc.level && (
-                            <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-900 font-bold">
-                              {doc.level}
-                            </span>
-                          )}
-                          {doc.institution && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white font-bold uppercase">
-                              {doc.institution}
-                            </span>
-                          )}
-                          {doc.department && (
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 truncate max-w-full">
-                              {doc.department}
-                            </span>
-                          )}
+                      {(doc.level || doc.institution || doc.department) && (
+                        <div className="text-[10.5px] text-slate-600 leading-snug truncate">
+                          {[doc.level, doc.institution, doc.department]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </div>
                       )}
 
                       {cleanDesc && (
-                        <p className="text-[10.5px] text-slate-600 line-clamp-2 leading-relaxed text-center w-full">
+                        <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
                           {cleanDesc}
                         </p>
                       )}
 
                       {doc.tags.length > 0 && (
-                        <div className="flex flex-wrap items-center justify-center gap-1 pt-0.5">
-                          {doc.tags.slice(0, 2).map((tag, i) => (
-                            <span
-                              key={i}
-                              className="px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 text-[9px] font-sans text-slate-600 truncate max-w-[90px]"
-                            >
-                              #{tag}
-                            </span>
-                          ))}
+                        <div className="text-[10px] text-slate-500 truncate">
+                          {doc.tags
+                            .slice(0, 3)
+                            .map((t) => `#${t}`)
+                            .join('  ')}
                         </div>
                       )}
 
                       {fromLabel && (
-                        <div className="text-[9.5px] text-slate-600 font-sans text-left w-full truncate" title={`From: ${fromLabel}`}>
-                          From: <span className="text-slate-900 font-semibold">{fromLabel}</span>
+                        <div
+                          className="text-[10.5px] text-slate-500 truncate pt-0.5 border-t border-slate-100"
+                          title={`Uploaded by ${fromLabel}`}
+                        >
+                          By <span className="text-slate-800 font-semibold">{fromLabel}</span>
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Card Footer: Stats + Download Action */}
-                  <div
-                    className="px-2.5 pb-2.5 pt-2 bg-slate-50/80 border-t border-slate-100 space-y-2"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="flex items-center justify-between gap-1 text-[9.5px] text-slate-500 font-sans">
-                      <div className="flex items-center gap-1.5">
+                  {/* Card Footer: Stats + Read & Download Actions */}
+                  <div className="px-3 pb-3 pt-2.5 bg-slate-50/80 border-t border-slate-200/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-slate-600 tabular-nums">
+                      <div className="flex items-center gap-2.5">
                         <span
-                          className="inline-flex items-center gap-0.5 text-slate-700 font-semibold tabular-nums"
+                          className="inline-flex items-center gap-1 text-slate-700 font-semibold"
                           title="Real-time views"
                         >
                           <Eye className="w-3 h-3 text-cyan-800" />
@@ -1794,7 +1748,7 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                           type="button"
                           onClick={(e) => void handleLikeDocument(doc, e)}
                           aria-label={isLiked ? 'Unlike document' : 'Like document'}
-                          className={`inline-flex items-center gap-0.5 font-semibold transition-colors cursor-pointer tabular-nums ${
+                          className={`inline-flex items-center gap-1 font-semibold transition-colors cursor-pointer ${
                             isLiked ? 'text-rose-700' : 'text-slate-600 hover:text-rose-600'
                           }`}
                         >
@@ -1802,8 +1756,11 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                           <span>{doc.likesCount || 0}</span>
                         </button>
                       </div>
-                      <span className="text-cyan-800 font-bold flex items-center gap-0.5 shrink-0 tabular-nums">
-                        <FolderDown className="w-3 h-3 text-cyan-700" />
+                      <span
+                        className="text-cyan-900 font-bold inline-flex items-center gap-1 shrink-0"
+                        title="Downloads"
+                      >
+                        <FolderDown className="w-3 h-3 text-cyan-800" />
                         <span>{doc.downloadCount}</span>
                       </span>
                     </div>
@@ -1812,10 +1769,10 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                       <button
                         type="button"
                         onClick={(e) => openReaderModal(doc, e)}
-                        title="Open Reader"
-                        className="h-7 px-2 rounded-lg bg-white hover:bg-cyan-50 text-cyan-950 border border-[#9eb3c7] hover:border-cyan-800 font-semibold text-[10.5px] inline-flex items-center justify-center gap-1 shadow-2xs transition-all cursor-pointer shrink-0"
+                        title="Open Document Reader"
+                        className="h-8 px-2.5 rounded-lg bg-white hover:bg-cyan-50 text-cyan-950 border border-[#9eb3c7] hover:border-cyan-800 font-semibold text-[11px] inline-flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer shrink-0 whitespace-nowrap"
                       >
-                        <BookOpen className="w-3 h-3 text-cyan-800 shrink-0" />
+                        <BookOpen className="w-3.5 h-3.5 text-cyan-800 shrink-0" />
                         <span>Read</span>
                       </button>
 
@@ -1830,9 +1787,9 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                             fetch(`/api/documents/${doc.id}/download`, { method: 'POST' }).catch(() => {});
                           } catch {}
                         }}
-                        className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-cyan-900 hover:bg-cyan-800 text-white font-semibold text-[10.5px] flex items-center justify-center gap-1 shadow-2xs transition-all cursor-pointer text-center no-underline"
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-cyan-900 hover:bg-cyan-800 text-white font-semibold text-[11px] flex items-center justify-center gap-1.5 shadow-2xs transition-all cursor-pointer text-center no-underline whitespace-nowrap"
                       >
-                        <Download className="w-3 h-3 text-white shrink-0" />
+                        <Download className="w-3.5 h-3.5 text-white shrink-0" />
                         <span className="truncate">Download {doc.fileName.split('.').pop()?.toUpperCase() || 'File'}</span>
                       </a>
 
@@ -1843,11 +1800,11 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                             e.stopPropagation();
                             setDocToDelete(doc);
                           }}
-                          className="h-7 w-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 hover:text-rose-900 border border-rose-300 flex items-center justify-center transition-all cursor-pointer shadow-2xs shrink-0"
+                          className="h-8 w-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 hover:text-rose-900 border border-rose-300 flex items-center justify-center transition-all cursor-pointer shadow-2xs shrink-0"
                           title="Delete document (Owner only)"
                           aria-label="Delete document"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>

@@ -5,16 +5,16 @@
     --font-serif: "Times New Roman", Times, "Tinos", "Liberation Serif", serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 
-    /* Dynamic CSS Variables defaults */
+    /* Dynamic CSS Variables defaults (light mode darkened 5% for balanced contrast) */
     --primary-color: #164e63;
-    --bg-primary: #dce1e8;
-    --surface-bg: #edf2f8;
-    --card-bg: rgba(255, 255, 255, 0.9);
+    --bg-primary: #cdd4de;
+    --surface-bg: #e6ecf4;
+    --card-bg: rgba(255, 255, 255, 0.92);
     --text-primary: #0f172a;
     --text-muted: #475569;
-    --border-subtle: #b8c6d4;
-    --footer-bg: #d2d8e1;
-    --navbar-bg: rgba(214, 220, 228, 0.95);
+    --border-subtle: #a9b8c8;
+    --footer-bg: #c3cbd6;
+    --navbar-bg: rgba(199, 206, 217, 0.96);
   }
   
   html {
@@ -22,16 +22,17 @@
     font-size: 15px; /* Compact sleek typography baseline */
     scroll-behavior: smooth;
     scroll-padding-top: 4.75rem;
-    background-color: var(--bg-primary, #dce1e8);
+    background-color: var(--bg-primary, #cdd4de);
     color: var(--text-primary, #0f172a);
     width: 100%;
     min-height: 100%;
     overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
   }
 
   body {
     font-family: "Times New Roman", Times, "Tinos", "Liberation Serif", serif;
-    background-color: var(--bg-primary, #dce1e8);
+    background-color: var(--bg-primary, #cdd4de);
     color: var(--text-primary, #0f172a);
     font-size: 0.92rem;
     line-height: 1.5;
@@ -177,6 +178,9 @@ html.user-dark-mode nav {
 html.user-dark-mode .bg-\[\#edf2f8\],
 html.user-dark-mode .bg-\[\#edf2f8\]\/60,
 html.user-dark-mode .bg-\[\#dce1e8\],
+html.user-dark-mode .bg-\[\#cdd4de\],
+html.user-dark-mode .bg-\[\#c7ced9\],
+html.user-dark-mode .bg-\[\#c3cbd6\],
 html.user-dark-mode .bg-\[\#e6ecf4\],
 html.user-dark-mode .bg-\[\#e4eaf1\],
 html.user-dark-mode .bg-\[\#eaf0f6\],
@@ -479,3 +483,74 @@ html.dark .fesline-logo-subtitle {
     display: none !important;
   }
 }
+
+/* Seasonal Christmas & New Year GPU-Composited Animations */
+@keyframes seasonalFall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.92;
+  }
+  90% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--sway, 32px), 108vh, 0) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+@keyframes seasonalTwinkle {
+  0%, 100% {
+    transform: scale(0.85);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+@keyframes seasonalFireworkBurst {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0.15);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  60% {
+    transform: translate3d(calc(-50% + var(--bx, 0px)), calc(-50% + var(--by, 0px)), 0) scale(1);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(calc(-50% + var(--bx, 0px)), calc(-50% + var(--by, 0px) + 28px), 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes seasonalFloatDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.6;
+  }
+  50% {
+    transform: translate3d(10px, -18px, 0) scale(1.1);
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .hero-anim-precision-grid,
+  .hero-anim-orbital-pulse,
+  .hero-anim-blueprint-scan,
+  .seasonal-anim-particle {
+    animation: none !important;
+  }
+}
+

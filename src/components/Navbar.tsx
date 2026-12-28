@@ -4,6 +4,7 @@ import {
   ChevronRight,
   ChevronDown,
   User,
+  Snowflake,
 } from 'lucide-react';
 import { FeslineLogo } from './FeslineLogo';
 import { useProfileSync } from '../utils/profileState';
@@ -34,11 +35,19 @@ interface NavbarProps {
   onSelectPart: (part: PortfolioPart, sectionId?: string) => void;
   onResumeClick?: () => void;
   resumeDownloadCount?: number;
+  showSeasonalToggle?: boolean;
+  seasonalVisitorEnabled?: boolean;
+  onToggleSeasonalAnimation?: () => void;
+  seasonalLabel?: string;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   activePart,
   onSelectPart,
+  showSeasonalToggle = false,
+  seasonalVisitorEnabled = true,
+  onToggleSeasonalAnimation,
+  seasonalLabel = 'Toggle Seasonal Animation',
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
@@ -121,7 +130,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       <header
         className={`fesline-global-header ${
           isMessaging ? 'sticky top-0 shrink-0' : 'fixed top-0 left-0 right-0'
-        } z-40 w-full bg-[#d6dce4]/95 backdrop-blur-md border-b border-[#abb8c7] shadow-xs transition-all font-serif`}
+        } z-40 w-full bg-[#c7ced9]/95 backdrop-blur-md border-b border-[#9fb0c2] shadow-xs transition-all font-serif`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3">
           {/* LEFT: MENU BUTTON & FESLINE BRAND */}
@@ -228,15 +237,31 @@ export const Navbar: React.FC<NavbarProps> = ({
             })}
           </nav>
 
-          {/* RIGHT: PROFILE AVATAR BUTTON (NO STATUS TEXT / LOCK ICONS) */}
+          {/* RIGHT: SEASONAL ANIMATION TOGGLE (when active) & PROFILE AVATAR BUTTON */}
           <div className="flex items-center gap-2 shrink-0">
+            {showSeasonalToggle && onToggleSeasonalAnimation && (
+              <button
+                type="button"
+                onClick={onToggleSeasonalAnimation}
+                aria-pressed={seasonalVisitorEnabled}
+                title={seasonalVisitorEnabled ? `Pause ${seasonalLabel}` : `Enable ${seasonalLabel}`}
+                aria-label={seasonalVisitorEnabled ? 'Pause seasonal animation' : 'Enable seasonal animation'}
+                className={`p-2 rounded-full border transition-all cursor-pointer touch-manipulation whitespace-nowrap shrink-0 ${
+                  seasonalVisitorEnabled
+                    ? 'bg-cyan-900 text-white border-cyan-900 shadow-xs'
+                    : 'bg-[#dde4ec] text-slate-600 border-[#a9b8c8] hover:bg-white hover:text-slate-900'
+                }`}
+              >
+                <Snowflake className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleNavClick('profile', 'profile-bio')}
-              className={`relative flex items-center justify-center p-0.5 rounded-full transition-all cursor-pointer group focus:outline-none ${
+              className={`relative flex items-center justify-center p-0.5 rounded-full transition-all cursor-pointer group focus:outline-none touch-manipulation ${
                 activePart === 'profile'
-                  ? 'ring-2 ring-cyan-800 ring-offset-2 ring-offset-[#d6dce4]'
-                  : 'hover:ring-2 hover:ring-slate-400 hover:ring-offset-1 ring-offset-[#d6dce4]'
+                  ? 'ring-2 ring-cyan-800 ring-offset-2 ring-offset-[#c7ced9]'
+                  : 'hover:ring-2 hover:ring-slate-400 hover:ring-offset-1 ring-offset-[#c7ced9]'
               }`}
               title={`View ${userName}'s Profile`}
               aria-label="Go to Profile"

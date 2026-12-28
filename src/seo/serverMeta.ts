@@ -21,20 +21,26 @@ const projectMetaCache = new Map<string, CacheEntry<any>>();
 const articleMetaCache = new Map<string, CacheEntry<any>>();
 const META_CACHE_TTL_MS = 30_000;
 
+function cleanEnvValue(raw?: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
 function getServerSupabaseConfig() {
-  const url = (
+  const rawUrl = cleanEnvValue(
     process.env.VITE_SUPABASE_URL ||
     process.env.SUPABASE_URL ||
     DEFAULT_SUPABASE_URL
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const anonKey = (
+  ).replace(/\/+$/, '');
+  const url = /^https:\/\//i.test(rawUrl) ? rawUrl : DEFAULT_SUPABASE_URL;
+  const anonKey = cleanEnvValue(
     process.env.VITE_SUPABASE_ANON_KEY ||
     process.env.SUPABASE_ANON_KEY ||
     DEFAULT_SUPABASE_ANON_KEY
-  ).trim();
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  ) || DEFAULT_SUPABASE_ANON_KEY;
+  const serviceKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
   return { url, anonKey, serviceKey };
 }
 
@@ -195,16 +201,16 @@ export async function fetchAllPublishedSlugsForSitemap(): Promise<{
 }
 
 export function resolveRequestOrigin(req: Request): string {
-  const envUrl = (process.env.APP_URL || process.env.SITE_URL || '').trim().replace(/\/+$/, '');
-  const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
-  const rawHost = forwardedHost || String(req.headers.host || '').split(',')[0].trim();
+  const envUrl = cleanEnvValue(process.env.APP_URL || process.env.SITE_URL || '').replace(/\/+$/, '');
+  const forwardedHost = String(req?.headers?.['x-forwarded-host'] || '').split(',')[0].trim();
+  const rawHost = forwardedHost || String(req?.headers?.host || '').split(',')[0].trim();
 
   if (rawHost) {
     const isLocal =
       rawHost.startsWith('localhost') ||
       rawHost.startsWith('127.0.0.1') ||
       rawHost.startsWith('0.0.0.0');
-    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    const rawProto = String(req?.headers?.['x-forwarded-proto'] || req?.protocol || 'https')
       .split(',')[0]
       .trim()
       .toLowerCase();
@@ -212,7 +218,7 @@ export function resolveRequestOrigin(req: Request): string {
     return `${proto}://${rawHost}`;
   }
 
-  if (envUrl) return envUrl;
+  if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
   return 'https://fesline.vercel.app';
 }
 
@@ -323,6 +329,14 @@ export function renderSeoHeadBlock(meta: SeoMetadataPayload, origin: string): st
   if (imageUrl.startsWith('https://')) {
     lines.push(`<meta property="og:image:secure_url" content="${safeImgAttr}" />`);
   }
+  const resolvedType =
+    meta.imageType ||
+    (imageUrl.toLowerCase().includes('.png')
+      ? 'image/png'
+      : imageUrl.toLowerCase().includes('.webp')
+      ? 'image/webp'
+      : 'image/jpeg');
+  lines.push(`<meta property="og:image:type" content="${escapeHtmlAttr(resolvedType)}" />`);
   if (meta.imageWidth && meta.imageHeight) {
     lines.push(`<meta property="og:image:width" content="${meta.imageWidth}" />`);
     lines.push(`<meta property="og:image:height" content="${meta.imageHeight}" />`);

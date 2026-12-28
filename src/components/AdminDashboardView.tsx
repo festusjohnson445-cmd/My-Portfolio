@@ -49,7 +49,9 @@ import {
   LifeBuoy,
   ShieldAlert,
   Lock,
+  Snowflake,
 } from 'lucide-react';
+import { SeasonalAnimationsAdminSection } from './SeasonalAnimationsAdminSection';
 import {
   fetchProjectsFromSupabase,
   deleteProjectFromSupabase,
@@ -293,6 +295,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onNaviga
     | 'projects_articles'
     | 'profile_sections'
     | 'career_studio'
+    | 'seasonal_animations'
     | 'footer'
     | 'moderation'
     | 'security_mfa'
@@ -318,15 +321,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onNaviga
   const [customThemeDraft, setCustomThemeDraft] = useState({
     name: '',
     description: '',
-    pageBg: '#dce1e8',
-    surfaceBg: '#edf2f8',
+    pageBg: '#cdd4de',
+    surfaceBg: '#e6ecf4',
     cardBg: '#ffffff',
     textColor: '#0f172a',
     mutedTextColor: '#475569',
     accentColor: '#164e63',
-    borderColor: '#b8c6d4',
-    footerBg: '#d2d8e1',
-    navbarBg: 'rgba(214, 220, 228, 0.95)',
+    borderColor: '#a9b8c8',
+    footerBg: '#c3cbd6',
+    navbarBg: 'rgba(199, 206, 217, 0.96)',
     isDark: false,
   });
 
@@ -735,15 +738,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onNaviga
       id,
       name: String(rawObj.name || 'Imported Custom Theme'),
       description: String(rawObj.description || 'Custom imported theme'),
-      pageBg: String(rawObj.pageBg || '#dce1e8'),
-      surfaceBg: String(rawObj.surfaceBg || '#edf2f8'),
+      pageBg: String(rawObj.pageBg || '#cdd4de'),
+      surfaceBg: String(rawObj.surfaceBg || '#e6ecf4'),
       cardBg: String(rawObj.cardBg || '#ffffff'),
       textColor: String(rawObj.textColor || '#0f172a'),
       mutedTextColor: String(rawObj.mutedTextColor || '#475569'),
       accentColor: String(rawObj.accentColor || '#164e63'),
-      borderColor: String(rawObj.borderColor || '#b8c6d4'),
-      footerBg: String(rawObj.footerBg || '#d2d8e1'),
-      navbarBg: String(rawObj.navbarBg || rawObj.surfaceBg || 'rgba(214, 220, 228, 0.95)'),
+      borderColor: String(rawObj.borderColor || '#a9b8c8'),
+      footerBg: String(rawObj.footerBg || '#c3cbd6'),
+      navbarBg: String(rawObj.navbarBg || rawObj.surfaceBg || 'rgba(199, 206, 217, 0.96)'),
       isDark: Boolean(rawObj.isDark),
       isCustom: true,
     };
@@ -2709,6 +2712,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onNaviga
                       { id: 'projects_articles', label: 'Projects & Articles Manager', icon: <Sliders className="w-3 h-3" /> },
                       { id: 'profile_sections', label: 'Profile Section Manager', icon: <LayoutTemplate className="w-3 h-3" /> },
                       { id: 'career_studio', label: 'Career Studio Forms', icon: <FileText className="w-3 h-3" /> },
+                      { id: 'seasonal_animations', label: 'Seasonal Animations', icon: <Snowflake className="w-3 h-3" /> },
                       { id: 'footer', label: 'Footer & Lock Position', icon: <Sparkles className="w-3 h-3" /> },
                       { id: 'moderation', label: 'Comment & General Rules', icon: <Type className="w-3 h-3" /> },
                       { id: 'security_mfa', label: 'Security & MFA (2FA)', icon: <ShieldCheck className="w-3 h-3" /> },
@@ -4397,6 +4401,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onNaviga
                         )}
                       </div>
                     </div>
+                  )}
+
+                  {/* (c2) SEASONAL CHRISTMAS & NEW YEAR ANIMATIONS */}
+                  {settingsSubTab === 'seasonal_animations' && (
+                    <SeasonalAnimationsAdminSection
+                      config={siteSettings.appearanceConfig.seasonalAnimationConfig}
+                      onChange={(nextSeasonal) =>
+                        updateAppearance((prev) => ({
+                          ...prev,
+                          seasonalAnimationConfig: nextSeasonal,
+                        }))
+                      }
+                      onNotice={showNotice}
+                    />
                   )}
 
                   {/* (d) FOOTER SECTION & PROFILE LOCK POSITION EDITOR */}

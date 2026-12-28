@@ -1,6 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import app from '../server';
+import {
+  injectSeoMetaIntoHtml,
+  resolveRequestSeoMetadata,
+} from '../src/seo/serverMeta.ts';
 
 function readFallbackHtml(): string {
   const candidates = [
@@ -27,40 +30,118 @@ function getHeaderString(value: unknown): string {
   return '';
 }
 
-export default async function handler(req: any, res: any) {
-  try {
-    // Restore original incoming path when Vercel rewrites non-API or /api/* requests to /api/index
-    const candidates = [
-      getHeaderString(req.headers?.['x-vercel-original-url']),
-      getHeaderString(req.headers?.['x-forwarded-uri']),
-      getHeaderString(req.headers?.['x-rewrite-url']),
-      getHeaderString(req.headers?.['x-matched-path']),
-      getHeaderString(req.headers?.['x-vercel-matched-path']),
-    ];
-
-    const restored = candidates.find(
-      (uri) =>
-        uri &&
-        !uri.startsWith('/api/index') &&
-        !uri.startsWith('/api/[...all]')
-    );
-
-    if (restored) {
-      req.url = restored;
-      req.originalUrl = restored;
-    } else if (
-      typeof req.url === 'string' &&
-      (req.url === '/api/index' ||
-        req.url.startsWith('/api/index?') ||
-        req.url === '/api/[...all]' ||
-        req.url.startsWith('/api/[...all]?'))
-    ) {
-      const qIdx = req.url.indexOf('?');
-      const rootUrl = qIdx >= 0 ? `/${req.url.slice(qIdx)}` : '/';
-      req.url = rootUrl;
-      req.originalUrl = rootUrl;
+function normalizeRestoredPath(rawPath: string): string {
+  const trimmed = (rawPath || '').trim();
+  if (!trimmed) return '/';
+  // Reject absolute external URLs in path param
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('//')) {
+    try {
+      const parsed = new URL(trimmed);
+      return `${parsed.pathname || '/'}${parsed.search || ''}`;
+    } catch {
+      return '/';
     }
+  }
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return normalized.replace(/\\+/g, '/');
+}
 
+function restoreOriginalRequestUrl(req: any): string {
+  const rawUrl = typeof req?.url === 'string' ? req.url : '/';
+  const [rawPathOnly, rawQuery = ''] = rawUrl.split('?');
+  const params = new URLSearchParams(rawQuery);
+  const rewrittenPath = params.get('__vercel_path');
+
+  if (rewrittenPath !== null) {
+    params.delete('__vercel_path');
+    const cleanPath = normalizeRestoredPath(rewrittenPath);
+    const [pathPart, innerQuery = ''] = cleanPath.split('?');
+    const merged = new URLSearchParams(innerQuery);
+    params.forEach((v, k) => {
+      if (!merged.has(k)) merged.append(k, v);
+    });
+    const qs = merged.toString();
+    return qs ? `${pathPart || '/'}?${qs}` : pathPart || '/';
+  }
+
+  const headerCandidates = [
+    getHeaderString(req?.headers?.['x-vercel-original-url']),
+    getHeaderString(req?.headers?.['x-forwarded-uri']),
+    getHeaderString(req?.headers?.['x-rewrite-url']),
+    getHeaderString(req?.headers?.['x-matched-path']),
+    getHeaderString(req?.headers?.['x-vercel-matched-path']),
+  ];
+
+  const restored = headerCandidates.find(
+    (uri) =>
+      uri &&
+      !uri.startsWith('/api/index') &&
+      !uri.startsWith('/api/[...all]')
+  );
+
+  if (restored) {
+    return normalizeRestoredPath(restored);
+  }
+
+  if (
+    rawPathOnly === '/api/index' ||
+    rawPathOnly === '/api/[...all]'
+  ) {
+    return rawQuery ? `/?${rawQuery}` : '/';
+  }
+
+  return rawUrl || '/';
+}
+
+let cachedExpressAppPromise: Promise<any> | null = null;
+async function getExpressApp() {
+  if (!cachedExpressAppPromise) {
+    cachedExpressAppPromise = import('../server.ts').then((mod) => mod.default || mod);
+  }
+  return cachedExpressAppPromise;
+}
+
+export default async function handler(req: any, res: any) {
+  const restoredUrl = restoreOriginalRequestUrl(req);
+  if (req) {
+    req.url = restoredUrl;
+    req.originalUrl = restoredUrl;
+  }
+
+  const pathname = (restoredUrl.split('?')[0] || '/').toLowerCase();
+  const needsExpressBackend =
+    pathname.startsWith('/api/') ||
+    pathname === '/api' ||
+    pathname === '/sitemap.xml';
+
+  // Apply baseline safe headers on all responses
+  try {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  } catch {}
+
+  // Fast lightweight path for SPA page refreshes and social link crawlers (no Express/DB/Sharp cold start)
+  if (!needsExpressBackend) {
+    const rawHtml = readFallbackHtml();
+    try {
+      const { meta, origin } = await resolveRequestSeoMetadata(req);
+      const html = injectSeoMetaIntoHtml(rawHtml, meta, origin);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+      res.status(200).send(html);
+      return;
+    } catch (seoErr) {
+      console.error('[Vercel SEO Injection Fallback]:', seoErr);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.status(200).send(rawHtml);
+      return;
+    }
+  }
+
+  try {
+    const app = await getExpressApp();
     await new Promise<void>((resolve) => {
       let settled = false;
       const done = () => {
@@ -76,50 +157,31 @@ export default async function handler(req: any, res: any) {
         (app as any)(req, res, (err: any) => {
           if (err && !res.headersSent) {
             console.error('[Vercel Express Dispatch Error]:', err);
-            const isApiReq = String(req.url || '').startsWith('/api/');
-            if (isApiReq) {
-              res.status(500).json({
-                success: false,
-                message: err?.message || 'Serverless API request failed.',
-              });
-            } else {
-              res.setHeader('Content-Type', 'text/html; charset=utf-8');
-              res.status(200).send(readFallbackHtml());
-            }
+            res.status(500).json({
+              success: false,
+              message: 'Serverless API request failed.',
+            });
           }
           done();
         });
-      } catch (innerErr: any) {
+      } catch (innerErr) {
         console.error('[Vercel App Invocation Error]:', innerErr);
         if (!res.headersSent) {
-          const isApiReq = String(req.url || '').startsWith('/api/');
-          if (isApiReq) {
-            res.status(500).json({
-              success: false,
-              message: innerErr?.message || 'Serverless function encountered an error.',
-            });
-          } else {
-            res.setHeader('Content-Type', 'text/html; charset=utf-8');
-            res.status(200).send(readFallbackHtml());
-          }
+          res.status(500).json({
+            success: false,
+            message: 'Serverless function encountered an error.',
+          });
         }
         done();
       }
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('[Vercel Serverless Function Error]:', error);
     if (!res.headersSent) {
-      const isApiReq = String(req?.url || '').startsWith('/api/');
-      if (isApiReq) {
-        res.status(500).json({
-          success: false,
-          message: error?.message || 'Serverless function encountered an error.',
-        });
-      } else {
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.status(200).send(readFallbackHtml());
-      }
+      res.status(500).json({
+        success: false,
+        message: 'Serverless function encountered an error.',
+      });
     }
   }
 }
-

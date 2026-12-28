@@ -20,6 +20,7 @@ export interface SeoMetadataPayload {
   canonicalPath: string;
   ogType: 'website' | 'profile' | 'article';
   imagePathOrUrl: string;
+  imageType?: string;
   imageWidth?: number;
   imageHeight?: number;
   imageAlt: string;
@@ -284,6 +285,17 @@ export function cleanPlainText(input: string | undefined | null, maxLength = 200
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|avi|mkv|m3u8)(\?.*)?$/i;
 const DOC_EXT_RE = /\.(pdf|docx?|xlsx?|pptx?|zip|step|stp|iges|igs|sldprt|sldasm|dwg|dxf)(\?.*)?$/i;
+const AVIF_EXT_RE = /\.avif(\?.*)?$/i;
+
+export function guessImageMimeType(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  const clean = url.split('?')[0].split('#')[0].toLowerCase();
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  return undefined;
+}
 
 export function isShareableImageUrl(url?: string | null): url is string {
   if (!url || typeof url !== 'string') return false;
@@ -297,6 +309,10 @@ export function isShareableImageUrl(url?: string | null): url is string {
   return true;
 }
 
+export function isCrawlerFriendlyImageUrl(url?: string | null): url is string {
+  return isShareableImageUrl(url) && !AVIF_EXT_RE.test(url.trim());
+}
+
 export interface MediaPreviewCandidate {
   url?: string;
   jpegUrl?: string;
@@ -308,6 +324,7 @@ export interface MediaPreviewCandidate {
 
 export function resolveFeaturedImageOrBanner(candidates: Array<string | MediaPreviewCandidate | null | undefined>): {
   imagePathOrUrl: string;
+  imageType?: string;
   width?: number;
   height?: number;
   usesDefaultBanner: boolean;
@@ -315,25 +332,34 @@ export function resolveFeaturedImageOrBanner(candidates: Array<string | MediaPre
   for (const item of candidates) {
     if (!item) continue;
     if (typeof item === 'string') {
-      if (isShareableImageUrl(item)) {
-        return { imagePathOrUrl: item.trim(), usesDefaultBanner: false };
+      if (isCrawlerFriendlyImageUrl(item)) {
+        const clean = item.trim();
+        return {
+          imagePathOrUrl: clean,
+          imageType: guessImageMimeType(clean),
+          usesDefaultBanner: false,
+        };
       }
       continue;
     }
-    const preferred = [item.jpegUrl, item.url, item.posterUrl, item.webpUrl].find((u) =>
-      isShareableImageUrl(u)
-    );
+    const ordered = [item.jpegUrl, item.url, item.posterUrl, item.webpUrl];
+    const preferred = ordered.find((u) => isCrawlerFriendlyImageUrl(u));
     if (preferred) {
+      const clean = preferred.trim();
       return {
-        imagePathOrUrl: preferred.trim(),
+        imagePathOrUrl: clean,
+        imageType: guessImageMimeType(clean),
         width: typeof item.width === 'number' && item.width > 0 ? item.width : undefined,
         height: typeof item.height === 'number' && item.height > 0 ? item.height : undefined,
         usesDefaultBanner: false,
       };
     }
   }
+
+  // WhatsApp & Telegram frequently drop AVIF thumbnails; prefer reliable JPEG banner over AVIF if no JPEG/PNG/WebP exists
   return {
     imagePathOrUrl: DEFAULT_BANNER_PATH,
+    imageType: 'image/jpeg',
     width: DEFAULT_BANNER_WIDTH,
     height: DEFAULT_BANNER_HEIGHT,
     usesDefaultBanner: true,
@@ -652,6 +678,7 @@ export function buildProjectSeoMetadata(
     canonicalPath,
     ogType: 'article',
     imagePathOrUrl: featured.imagePathOrUrl,
+    imageType: featured.imageType,
     imageWidth: featured.width,
     imageHeight: featured.height,
     imageAlt: featured.usesDefaultBanner
@@ -736,6 +763,7 @@ export function buildArticleSeoMetadata(
     canonicalPath,
     ogType: 'article',
     imagePathOrUrl: featured.imagePathOrUrl,
+    imageType: featured.imageType,
     imageWidth: featured.width,
     imageHeight: featured.height,
     imageAlt: featured.usesDefaultBanner

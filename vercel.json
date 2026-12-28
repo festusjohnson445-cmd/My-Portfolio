@@ -11,6 +11,14 @@
   },
   "headers": [
     {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(self), geolocation=()" }
+      ]
+    },
+    {
       "source": "/og-banner.jpg",
       "headers": [
         { "key": "Content-Type", "value": "image/jpeg" },
@@ -42,15 +50,15 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api/index"
+      "destination": "/api/index?__vercel_path=/api/$1"
     },
     {
       "source": "/sitemap.xml",
-      "destination": "/api/index"
+      "destination": "/api/index?__vercel_path=/sitemap.xml"
     },
     {
       "source": "/((?!assets/|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|og-banner\\.jpg|site\\.webmanifest|robots\\.txt).*)",
-      "destination": "/api/index"
+      "destination": "/api/index?__vercel_path=/$1"
     }
   ]
 }

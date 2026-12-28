@@ -10,6 +10,7 @@ import { DocumentWorkspaceView } from './components/DocumentWorkspaceView';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { ResumeDownloadModal } from './components/ResumeDownloadModal';
 import { MessagingSection } from './components/MessagingSection';
+import { SeasonalAnimationOverlay } from './components/SeasonalAnimationOverlay';
 import { prewarmEngineeringHubDocuments } from './components/EngineeringDocumentHub';
 import {
   getStoredBio,
@@ -83,6 +84,24 @@ export default function App() {
     appearance.storedThemes.find((t) => t.id === appearance.activeThemeId) || BUILT_IN_THEMES[0];
   const activeTheme = resolveEffectiveTheme(baseTheme, userColorMode);
   const footerCfg = appearance.footerConfig;
+  const seasonalCfg = appearance.seasonalAnimationConfig;
+  const [seasonalVisitorEnabled, setSeasonalVisitorEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('fesline_seasonal_anim_visitor_enabled');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const handleToggleSeasonalAnimation = () => {
+    setSeasonalVisitorEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('fesline_seasonal_anim_visitor_enabled', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
 
   const initialAuthHandledRef = useRef(false);
 
@@ -181,8 +200,10 @@ export default function App() {
     };
 
     const timer = window.setInterval(() => {
-      void checkSessionValidity();
-    }, 60_000);
+      if (document.visibilityState === 'visible') {
+        void checkSessionValidity();
+      }
+    }, 90_000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -410,6 +431,10 @@ export default function App() {
         onSelectPart={handleSelectPart}
         onResumeClick={handleOneClickResumeDownload}
         resumeDownloadCount={resumeDownloadCount}
+        showSeasonalToggle={seasonalCfg.enabled}
+        seasonalVisitorEnabled={seasonalVisitorEnabled}
+        onToggleSeasonalAnimation={handleToggleSeasonalAnimation}
+        seasonalLabel="Seasonal Animation"
       />
 
       <main
@@ -468,7 +493,7 @@ export default function App() {
         {/* MESSAGING */}
         <section
           id="messaging"
-          className={`flex-1 min-h-0 h-full w-full bg-[#dce1e8] flex-col overflow-hidden ${
+          className={`flex-1 min-h-0 h-full w-full bg-[#cdd4de] flex-col overflow-hidden ${
             activePart === 'messaging' ? 'flex' : 'hidden'
           }`}
         >
@@ -624,7 +649,7 @@ export default function App() {
               onDoubleClick={() => {
                 window.dispatchEvent(new CustomEvent('open-owner-auth-modal'));
               }}
-              className="p-1 rounded text-slate-500 hover:text-slate-800 transition-colors cursor-pointer select-none inline-flex items-center"
+              className="p-1 rounded text-slate-500 hover:text-slate-800 transition-colors cursor-pointer select-none inline-flex items-center touch-manipulation"
               title="Double-click for Owner Portal"
               aria-label="Owner Access"
             >
@@ -706,6 +731,11 @@ export default function App() {
           <ArrowUp className="w-3 h-3 group-hover:-translate-y-0.5 transition-transform" />
         </button>
       )}
+      {/* Seasonal Christmas & New Year Overlay */}
+      <SeasonalAnimationOverlay
+        config={seasonalCfg}
+        visitorEnabled={seasonalVisitorEnabled}
+      />
     </div>
   );
 }

@@ -43,7 +43,6 @@ import {
   fetchConversationsJoinedFromSupabase,
   fetchVisitorProfileFromSupabase,
   saveVisitorProfileToSupabase,
-  subscribeToSupabaseMessagingRealtime,
   subscribeToSupabaseMessagesRealtime,
   generateDeterministicConversationId,
   getOrFetchOwnerId,
@@ -577,6 +576,18 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
   })());
 
   const isFetchingRef = useRef(false);
+  const pendingRefetchRef = useRef(false);
+  const refetchTimerRef = useRef<number | null>(null);
+
+  const scheduleFetchChats = (delayMs = 180) => {
+    if (refetchTimerRef.current !== null) {
+      window.clearTimeout(refetchTimerRef.current);
+    }
+    refetchTimerRef.current = window.setTimeout(() => {
+      refetchTimerRef.current = null;
+      void fetchChatsFromServer();
+    }, delayMs);
+  };
 
   // Active conversation thread reference anchors for Realtime subscription closures
   const activeOwnerConvIdRef = useRef(activeOwnerConvId);
@@ -590,7 +601,10 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
   // Fetch chats from server (isolated: Owner sees all threads, Visitor only sees their own thread)
   const fetchChatsFromServer = async () => {
-    if (isFetchingRef.current) return;
+    if (isFetchingRef.current) {
+      pendingRefetchRef.current = true;
+      return;
+    }
     isFetchingRef.current = true;
     try {
       const inOwnerMode = isOwnerRef.current;
@@ -762,12 +776,16 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       }
     } finally {
       isFetchingRef.current = false;
+      if (pendingRefetchRef.current) {
+        pendingRefetchRef.current = false;
+        scheduleFetchChats(140);
+      }
     }
   };
 
-  // Real-time synchronization between visitor and owner
+  // Real-time synchronization, reconnect recovery, and lightweight visibility-aware fallback
   useEffect(() => {
-    fetchChatsFromServer();
+    void fetchChatsFromServer();
 
     const handleStorage = (e: StorageEvent) => {
       if (e.key === STORAGE_KEY_CHATS && e.newValue) {
@@ -783,40 +801,43 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        fetchChatsFromServer();
+        scheduleFetchChats(120);
       }
     };
 
-    // Supabase Database Table Changes Subscription (only active when Messaging view is open to save data; Navbar handles lightweight unread badge globally)
-    let unsubSupabaseDbStream = () => {};
-    if (isActive) {
-      unsubSupabaseDbStream = subscribeToSupabaseMessagingRealtime(() => {
-        fetchChatsFromServer();
-      });
-    }
+    const handleOnline = () => {
+      scheduleFetchChats(150);
+    };
 
-    // SSE Stream Subscription only for local dev server when active (cuts redundant bandwidth in production)
+    const handleFocus = () => {
+      scheduleFetchChats(150);
+    };
+
+    // Gentle reconnect safety sync only when tab is visible and Messaging view is open
+    const fallbackTimer = isActive
+      ? window.setInterval(() => {
+          if (document.visibilityState === 'visible' && navigator.onLine !== false) {
+            void fetchChatsFromServer();
+          }
+        }, 25_000)
+      : null;
+
+    // SSE Stream Subscription only for local dev server when active & authorized (cuts redundant bandwidth in production)
     let sseSource: EventSource | null = null;
     const isLocalHost =
       typeof window !== 'undefined' &&
       (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-    if (isActive && isLocalHost) {
+    if (isActive && isLocalHost && !isOwnerRef.current && conversationIdRef.current) {
       try {
-        sseSource = new EventSource('/api/chats/stream');
+        sseSource = new EventSource(`/api/chats/stream?conversationId=${encodeURIComponent(conversationIdRef.current)}`);
         sseSource.onmessage = (event) => {
           try {
             const data = JSON.parse(event.data);
             if (data && data.conversations && Array.isArray(data.conversations)) {
               const cleaned = data.conversations.filter((c: any) => c && c.id && !deletedConvIdsRef.current.has(c.id));
-              setConversations((prev) => {
-                if (JSON.stringify(prev) !== JSON.stringify(cleaned)) {
-                  try {
-                    localStorage.setItem(STORAGE_KEY_CHATS, JSON.stringify(cleaned));
-                  } catch {}
-                  return cleaned;
-                }
-                return prev;
-              });
+              if (cleaned.length > 0) {
+                setConversations(cleaned);
+              }
             }
           } catch {}
         };
@@ -824,14 +845,20 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     }
 
     window.addEventListener('storage', handleStorage);
-    window.addEventListener('focus', fetchChatsFromServer);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
     window.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      unsubSupabaseDbStream();
+      if (fallbackTimer !== null) window.clearInterval(fallbackTimer);
+      if (refetchTimerRef.current !== null) {
+        window.clearTimeout(refetchTimerRef.current);
+        refetchTimerRef.current = null;
+      }
       if (sseSource) sseSource.close();
       window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('focus', fetchChatsFromServer);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
       window.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [isActive]);
@@ -1044,9 +1071,11 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       },
     });
 
-    // Supabase Realtime Channel Subscription for live broadcast messaging
+    // Supabase Realtime Channel Subscription for live broadcast messaging (debounced sync only when flagged or needed)
     const unsubSupabaseRealtime = subscribeToSupabaseRealtimeChat((payload) => {
-      fetchChatsFromServer();
+      if (payload?.message?._needsFullFetch) {
+        scheduleFetchChats(180);
+      }
       if (payload && payload.conversationId && payload.message) {
         const { conversationId: payloadCId, message } = payload;
         const vId = payloadCId.startsWith('conv_') ? payloadCId.replace(/^conv_/, '') : payloadCId;

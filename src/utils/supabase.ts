@@ -5,20 +5,27 @@ import { serializeMessagePayload } from './audioUtils';
 // 1. SUPABASE CLIENT INITIALIZATION & CONFIGURATION
 // ============================================================================
 
-const ENV_SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-const ENV_SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+function cleanConfigValue(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
+const ENV_SUPABASE_URL = cleanConfigValue(import.meta.env.VITE_SUPABASE_URL);
+const ENV_SUPABASE_KEY = cleanConfigValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
 // Support dynamic browser storage override if owner inputs custom credentials in Admin UI
 export function getResolvedSupabaseConfig(): { url: string; anonKey: string; isRealConfig: boolean } {
   try {
-    const customUrl = localStorage.getItem('fesline_custom_supabase_url');
-    const customKey = localStorage.getItem('fesline_custom_supabase_anon_key');
-    if (customUrl && customKey && customUrl.startsWith('http')) {
-      return { url: customUrl.trim().replace(/\/+$/, ''), anonKey: customKey.trim(), isRealConfig: true };
+    const customUrl = cleanConfigValue(localStorage.getItem('fesline_custom_supabase_url'));
+    const customKey = cleanConfigValue(localStorage.getItem('fesline_custom_supabase_anon_key'));
+    if (customUrl && customKey && /^https:\/\//i.test(customUrl)) {
+      return { url: customUrl.replace(/\/+$/, ''), anonKey: customKey, isRealConfig: true };
     }
   } catch {}
 
-  if (ENV_SUPABASE_URL && ENV_SUPABASE_KEY && ENV_SUPABASE_URL.startsWith('http')) {
+  if (ENV_SUPABASE_URL && ENV_SUPABASE_KEY && /^https:\/\//i.test(ENV_SUPABASE_URL)) {
     return { url: ENV_SUPABASE_URL.replace(/\/+$/, ''), anonKey: ENV_SUPABASE_KEY, isRealConfig: true };
   }
 
@@ -53,12 +60,89 @@ export function buildSupabaseStorageAuthHeaders(
 
 const initialConfig = getResolvedSupabaseConfig();
 
+let preferSupabaseRelayUntil = 0;
+
+function mergeAbortSignals(userSignal: AbortSignal | null | undefined, timeoutMs: number): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Supabase request timed out')), timeoutMs);
+  const onUserAbort = () => controller.abort(userSignal?.reason);
+  if (userSignal) {
+    if (userSignal.aborted) {
+      clearTimeout(timer);
+      controller.abort(userSignal.reason);
+    } else {
+      userSignal.addEventListener('abort', onUserAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (userSignal) userSignal.removeEventListener('abort', onUserAbort);
+    },
+  };
+}
+
+async function resilientSupabaseFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  const isRelayable =
+    typeof window !== 'undefined' &&
+    rawUrl.startsWith(initialConfig.url) &&
+    (rawUrl.includes('/auth/v1/') || rawUrl.includes('/rest/v1/'));
+
+  const buildRelayUrl = () => {
+    const suffix = rawUrl.slice(initialConfig.url.length);
+    return `/api/supabase-relay${suffix.startsWith('/') ? '' : '/'}${suffix}`;
+  };
+
+  if (isRelayable && Date.now() < preferSupabaseRelayUntil) {
+    const { signal, cleanup } = mergeAbortSignals(init?.signal, 12_000);
+    try {
+      const relayResp = await fetch(buildRelayUrl(), { ...init, signal });
+      if (relayResp.status === 503 || relayResp.status === 502) {
+        preferSupabaseRelayUntil = 0;
+        return await fetch(input, init);
+      }
+      return relayResp;
+    } catch {
+      preferSupabaseRelayUntil = 0;
+      return await fetch(input, init);
+    } finally {
+      cleanup();
+    }
+  }
+
+  const { signal, cleanup } = mergeAbortSignals(init?.signal, 10_000);
+  try {
+    return await fetch(input, { ...init, signal });
+  } catch (err) {
+    if (isRelayable) {
+      preferSupabaseRelayUntil = Date.now() + 90_000;
+      const relayAbort = mergeAbortSignals(init?.signal, 12_000);
+      try {
+        return await fetch(buildRelayUrl(), { ...init, signal: relayAbort.signal });
+      } finally {
+        relayAbort.cleanup();
+      }
+    }
+    throw err;
+  } finally {
+    cleanup();
+  }
+}
+
 export const supabase: SupabaseClient = createClient(initialConfig.url, initialConfig.anonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
     detectSessionInUrl: true,
     storage: typeof window !== 'undefined' ? window.localStorage : undefined,
+  },
+  global: {
+    fetch: resilientSupabaseFetch,
   },
   realtime: {
     params: {
@@ -73,6 +157,9 @@ export const publicAnonSupabase: SupabaseClient = createClient(initialConfig.url
     persistSession: false,
     autoRefreshToken: false,
     detectSessionInUrl: false,
+  },
+  global: {
+    fetch: resilientSupabaseFetch,
   },
 });
 
@@ -1449,14 +1536,35 @@ export function subscribeToSupabaseRealtimeChat(callback: RealtimeChatCallback) 
 export const CHAT_REALTIME_BROADCAST_CHANNEL = 'fesline_portfolio_realtime_chat';
 
 let globalBroadcastChannel: any = null;
+const chatBroadcastListeners = new Set<(payload: any) => void>();
+
 export function getSharedChatBroadcastChannel() {
   if (!globalBroadcastChannel) {
     globalBroadcastChannel = supabase.channel(CHAT_REALTIME_BROADCAST_CHANNEL);
+    globalBroadcastChannel.on(
+      'broadcast',
+      { event: 'new_chat_message' },
+      (payload: any) => {
+        for (const listener of chatBroadcastListeners) {
+          try {
+            listener(payload);
+          } catch {}
+        }
+      }
+    );
     try {
       globalBroadcastChannel.subscribe();
     } catch {}
   }
   return globalBroadcastChannel;
+}
+
+function addSharedChatBroadcastListener(listener: (payload: any) => void): () => void {
+  getSharedChatBroadcastChannel();
+  chatBroadcastListeners.add(listener);
+  return () => {
+    chatBroadcastListeners.delete(listener);
+  };
 }
 
 export async function broadcastSupabaseChatMessage(messagePayload: any): Promise<void> {
@@ -2433,19 +2541,15 @@ export function subscribeToGlobalOwnerInbox(params: {
       )
       .subscribe();
 
-    // Also attach to shared broadcast channel so cross-party broadcasts are immediately delivered
-    const broadcastChan = getSharedChatBroadcastChannel();
-    broadcastChan.on(
-      'broadcast',
-      { event: 'new_chat_message' },
-      (payload: any) => {
-        if (payload?.payload?.message) {
-          onNewMessage(payload.payload.message, payload.payload.conversationId);
-        }
+    // Attach via deduplicated listener registry so unmounting cleans up cleanly
+    const removeBroadcastListener = addSharedChatBroadcastListener((payload: any) => {
+      if (payload?.payload?.message) {
+        onNewMessage(payload.payload.message, payload.payload.conversationId);
       }
-    );
+    });
 
     return () => {
+      removeBroadcastListener();
       supabase.removeChannel(channel);
     };
   } catch (err) {
@@ -2497,19 +2601,18 @@ export function subscribeToSupabaseMessagesRealtime(params: {
       )
       .subscribe();
 
-    // Also attach to shared broadcast channel so cross-party broadcasts are immediately delivered
-    const broadcastChan = getSharedChatBroadcastChannel();
-    broadcastChan.on(
-      'broadcast',
-      { event: 'new_chat_message' },
-      (payload: any) => {
-        if (payload?.payload?.message) {
-          onNewMessage(payload.payload.message, payload.payload.conversationId);
+    // Attach via deduplicated listener registry so unmounting cleans up cleanly
+    const removeBroadcastListener = addSharedChatBroadcastListener((payload: any) => {
+      if (payload?.payload?.message) {
+        const targetConvId = payload.payload.conversationId;
+        if (!conversationId || targetConvId === conversationId) {
+          onNewMessage(payload.payload.message, targetConvId);
         }
       }
-    );
+    });
 
     return () => {
+      removeBroadcastListener();
       supabase.removeChannel(channel);
     };
   } catch (err) {
