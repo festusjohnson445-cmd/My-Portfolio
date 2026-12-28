@@ -144,9 +144,7 @@ export default function App() {
     const {
       data: { subscription },
     } = onSupabaseAuthStateChange((event, session) => {
-      window.setTimeout(() => {
-        void syncSessionAuth(event, session);
-      }, 0);
+      void syncSessionAuth(event, session);
     });
 
     supabase.auth
@@ -322,33 +320,14 @@ export default function App() {
       }, 120);
     }
 
-    let lastOnlineRefreshAt = 0;
-    const handleOnlineRecovery = () => {
-      const now = Date.now();
-      if (now - lastOnlineRefreshAt < 15_000) return;
-      lastOnlineRefreshAt = now;
-      syncGlobalProfileWithServer(true).catch(() => {});
-      Promise.allSettled([
-        fetchProjectsFromSupabase(isOwner, true),
-        fetchArticlesFromSupabase(isOwner, true),
-        fetchExperiencesFromSupabase(true),
-        fetchPublicationsFromSupabase(true),
-        fetchAchievementsFromSupabase(true),
-        fetchPublishedGeneratedDocuments(),
-        prewarmEngineeringHubDocuments(),
-      ]).catch(() => {});
-    };
-
     const onPopOrHash = () => syncFromWindowLocation(true);
     window.addEventListener('popstate', onPopOrHash);
     window.addEventListener('hashchange', onPopOrHash);
-    window.addEventListener('online', handleOnlineRecovery);
     return () => {
       window.removeEventListener('popstate', onPopOrHash);
       window.removeEventListener('hashchange', onPopOrHash);
-      window.removeEventListener('online', handleOnlineRecovery);
     };
-  }, [initialRoute.sectionId, isOwner]);
+  }, [initialRoute.sectionId]);
 
   // Keep page-level SEO / Open Graph metadata synced when not inside an individual project/article detail view
   useEffect(() => {
@@ -645,7 +624,7 @@ export default function App() {
               onDoubleClick={() => {
                 window.dispatchEvent(new CustomEvent('open-owner-auth-modal'));
               }}
-              className="p-1 rounded text-slate-500 hover:text-slate-800 transition-colors cursor-pointer select-none inline-flex items-center touch-manipulation"
+              className="p-1 rounded text-slate-500 hover:text-slate-800 transition-colors cursor-pointer select-none inline-flex items-center"
               title="Double-click for Owner Portal"
               aria-label="Owner Access"
             >

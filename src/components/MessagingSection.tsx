@@ -49,9 +49,6 @@ import {
   getOrFetchOwnerId,
   ensureValidUuid,
   supabase,
-  publicAnonSupabase,
-  executePublicSupabaseRead,
-  normalizePermanentSupabaseUrl,
   uploadChatFileToMaterialsBucket,
   updateMessageInSupabase,
   markConversationMessagesAsSeenInSupabase,
@@ -59,10 +56,6 @@ import {
   resilientSupabaseUpsert,
   getAuthenticatedBearerHeaders,
 } from '../utils/supabase';
-
-function sanitizeFilterId(val: string): string {
-  return String(val || '').replace(/[^a-zA-Z0-9_-]/g, '');
-}
 import { VoiceNotePlayer, VoiceNoteData } from './VoiceNotePlayer';
 import { VisitorProfileModal, VisitorMessagingProfile } from './VisitorProfileModal';
 import { formatDuration, serializeMessagePayload, parseMessagePayload, safeDataUrlToBlobUrl, UniversalAudioRecorder } from '../utils/audioUtils';
@@ -432,22 +425,19 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
         // Direct fetch strictly matching active conversation_id with ORDER BY created_at ASC
         try {
-          const cleanV = sanitizeFilterId(savedVId);
-          let { data: dbMessages, error: dbMsgError } = await executePublicSupabaseRead(
-            () => supabase.from('messages').select('*').eq('conversation_id', savedCId).order('created_at', { ascending: true }),
-            () => publicAnonSupabase.from('messages').select('*').eq('conversation_id', savedCId).order('created_at', { ascending: true })
-          );
+          let { data: dbMessages, error: dbMsgError } = await supabase
+            .from('messages')
+            .select('*')
+            .eq('conversation_id', savedCId)
+            .order('created_at', { ascending: true });
 
           // Fallback if messages were recorded with raw visitor_id as conversation_id
-          if (!dbMsgError && (!dbMessages || dbMessages.length === 0) && cleanV) {
-            const safeOwner = sanitizeFilterId(ownerId);
-            const filterStr = safeOwner
-              ? `conversation_id.eq.${cleanV},sender_id.eq.${cleanV},receiver_id.eq.${cleanV}`
-              : `conversation_id.eq.${cleanV},sender_id.eq.${cleanV},receiver_id.eq.${cleanV}`;
-            const { data: altMsgs } = await executePublicSupabaseRead(
-              () => supabase.from('messages').select('*').or(filterStr).order('created_at', { ascending: true }),
-              () => publicAnonSupabase.from('messages').select('*').or(filterStr).order('created_at', { ascending: true })
-            );
+          if (!dbMsgError && (!dbMessages || dbMessages.length === 0)) {
+            const { data: altMsgs } = await supabase
+              .from('messages')
+              .select('*')
+              .or(`conversation_id.eq.${savedVId},sender_id.eq.${savedVId},receiver_id.eq.${savedVId}`)
+              .order('created_at', { ascending: true });
             if (altMsgs && altMsgs.length > 0) {
               dbMessages = altMsgs;
             }
@@ -620,27 +610,14 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         try {
           const ownerId = await getOrFetchOwnerId();
           const safeCId = ensureValidUuid(currCId);
-          const sCurrCId = sanitizeFilterId(currCId);
-          const sSafeCId = sanitizeFilterId(safeCId);
-          const sCurrVisId = sanitizeFilterId(currVisId);
-          const sOwnerId = sanitizeFilterId(ownerId);
-          const orExpr = [
-            sCurrCId ? `conversation_id.eq.${sCurrCId}` : '',
-            sSafeCId ? `conversation_id.eq.${sSafeCId}` : '',
-            sCurrVisId ? `conversation_id.eq.conv_${sCurrVisId}` : '',
-            sCurrVisId ? `conversation_id.eq.${sCurrVisId}` : '',
-            sCurrVisId && sOwnerId ? `and(sender_id.eq.${sCurrVisId},receiver_id.eq.${sOwnerId})` : '',
-            sCurrVisId && sOwnerId ? `and(sender_id.eq.${sOwnerId},receiver_id.eq.${sCurrVisId})` : '',
-          ]
-            .filter(Boolean)
-            .join(',');
 
           // 2 & 5. Reliable State Synchronization & Strict Timestamp Sorting:
           // Query Supabase directly using ORDER BY created_at ASC
-          const { data: dbMessages, error: dbMsgError } = await executePublicSupabaseRead(
-            () => supabase.from('messages').select('*').or(orExpr).order('created_at', { ascending: true }),
-            () => publicAnonSupabase.from('messages').select('*').or(orExpr).order('created_at', { ascending: true })
-          );
+          const { data: dbMessages, error: dbMsgError } = await supabase
+            .from('messages')
+            .select('*')
+            .or(`conversation_id.eq.${currCId},conversation_id.eq.${safeCId},conversation_id.eq.conv_${currVisId},conversation_id.eq.${currVisId},and(sender_id.eq.${currVisId},receiver_id.eq.${ownerId}),and(sender_id.eq.${ownerId},receiver_id.eq.${currVisId})`)
+            .order('created_at', { ascending: true });
 
           if (!dbMsgError && dbMessages && Array.isArray(dbMessages)) {
             const mappedMessages: ChatMessage[] = dbMessages.map((m: any) => {
@@ -848,7 +825,6 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
     window.addEventListener('storage', handleStorage);
     window.addEventListener('focus', fetchChatsFromServer);
-    window.addEventListener('online', fetchChatsFromServer);
     window.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
@@ -856,7 +832,6 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       if (sseSource) sseSource.close();
       window.removeEventListener('storage', handleStorage);
       window.removeEventListener('focus', fetchChatsFromServer);
-      window.removeEventListener('online', fetchChatsFromServer);
       window.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [isActive]);
@@ -1278,25 +1253,21 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     const ownerId = await getOrFetchOwnerId();
 
     try {
-      const sCleanVId = sanitizeFilterId(cleanVId);
-      const sOwnerId = sanitizeFilterId(ownerId);
-      const sTarget = sanitizeFilterId(target);
-
-      // Direct query Supabase with publicAnonSupabase fallback
-      let { data: dbMessages, error: msgError } = await executePublicSupabaseRead(
-        () => supabase.from('messages').select('*').eq('conversation_id', restoredConvId).order('created_at', { ascending: true }),
-        () => publicAnonSupabase.from('messages').select('*').eq('conversation_id', restoredConvId).order('created_at', { ascending: true })
-      );
+      // Direct query Supabase:
+      // supabase.from('messages').select('*').eq('conversation_id', restoredConvId).order('created_at', { ascending: true })
+      let { data: dbMessages, error: msgError } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('conversation_id', restoredConvId)
+        .order('created_at', { ascending: true });
 
       // Fallback if messages were recorded with clean visitor ID as conversation_id
-      if (!msgError && (!dbMessages || dbMessages.length === 0) && sCleanVId) {
-        const altOr = sOwnerId
-          ? `conversation_id.eq.${sCleanVId},and(sender_id.eq.${sCleanVId},receiver_id.eq.${sOwnerId}),and(sender_id.eq.${sOwnerId},receiver_id.eq.${sCleanVId})`
-          : `conversation_id.eq.${sCleanVId}`;
-        const { data: altMsgs } = await executePublicSupabaseRead(
-          () => supabase.from('messages').select('*').or(altOr).order('created_at', { ascending: true }),
-          () => publicAnonSupabase.from('messages').select('*').or(altOr).order('created_at', { ascending: true })
-        );
+      if (!msgError && (!dbMessages || dbMessages.length === 0)) {
+        const { data: altMsgs } = await supabase
+          .from('messages')
+          .select('*')
+          .or(`conversation_id.eq.${cleanVId},and(sender_id.eq.${cleanVId},receiver_id.eq.${ownerId}),and(sender_id.eq.${ownerId},receiver_id.eq.${cleanVId})`)
+          .order('created_at', { ascending: true });
         if (altMsgs && altMsgs.length > 0) {
           dbMessages = altMsgs;
         }
@@ -1305,24 +1276,12 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       // Check remote visitor_profiles for matching profile details
       let profileMatch: any = null;
       try {
-        const profileOr = [
-          sCleanVId ? `visitor_id.eq.${sCleanVId}` : '',
-          sTarget && sTarget !== sCleanVId ? `visitor_id.eq.${sTarget}` : '',
-        ]
-          .filter(Boolean)
-          .join(',');
-        if (profileOr) {
-          const { data: pData } = await executePublicSupabaseRead<Record<string, any>>(
-            () => supabase.from('visitor_profiles').select('*').or(profileOr).maybeSingle(),
-            () => publicAnonSupabase.from('visitor_profiles').select('*').or(profileOr).maybeSingle()
-          );
-          if (pData && typeof pData === 'object') {
-            profileMatch = {
-              ...pData,
-              avatar_url: normalizePermanentSupabaseUrl(pData.avatar_url || ''),
-            };
-          }
-        }
+        const { data: pData } = await supabase
+          .from('visitor_profiles')
+          .select('*')
+          .or(`visitor_id.eq.${cleanVId},visitor_id.eq.${target}`)
+          .maybeSingle();
+        if (pData) profileMatch = pData;
       } catch {}
 
       const hasMessages = !msgError && dbMessages && Array.isArray(dbMessages) && dbMessages.length > 0;
@@ -1550,29 +1509,14 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         const vId = targetCId.startsWith('conv_') ? targetCId.replace(/^conv_/, '') : targetCId;
         const ownerId = await getOrFetchOwnerId();
         const safeCId = ensureValidUuid(targetCId);
-        const sTargetCId = sanitizeFilterId(targetCId);
-        const sVId = sanitizeFilterId(vId);
-        const sSafeCId = sanitizeFilterId(safeCId);
-        const sOwnerId = sanitizeFilterId(ownerId);
-        const threadOr = [
-          sTargetCId ? `conversation_id.eq.${sTargetCId}` : '',
-          sVId ? `conversation_id.eq.conv_${sVId}` : '',
-          sVId ? `conversation_id.eq.${sVId}` : '',
-          sSafeCId ? `conversation_id.eq.${sSafeCId}` : '',
-          sVId && sOwnerId ? `and(sender_id.eq.${sVId},receiver_id.eq.${sOwnerId})` : '',
-          sVId && sOwnerId ? `and(sender_id.eq.${sOwnerId},receiver_id.eq.${sVId})` : '',
-        ]
-          .filter(Boolean)
-          .join(',');
 
         // 2. Strict Timestamp Sorting:
         // Ensure the SQL query fetching messages also includes `ORDER BY created_at ASC`
-        const { data: dbMessages, error } = isOwner
-          ? await supabase.from('messages').select('*').or(threadOr).order('created_at', { ascending: true })
-          : await executePublicSupabaseRead(
-              () => supabase.from('messages').select('*').or(threadOr).order('created_at', { ascending: true }),
-              () => publicAnonSupabase.from('messages').select('*').or(threadOr).order('created_at', { ascending: true })
-            );
+        const { data: dbMessages, error } = await supabase
+          .from('messages')
+          .select('*')
+          .or(`conversation_id.eq.${targetCId},conversation_id.eq.conv_${vId},conversation_id.eq.${vId},conversation_id.eq.${safeCId},and(sender_id.eq.${vId},receiver_id.eq.${ownerId}),and(sender_id.eq.${ownerId},receiver_id.eq.${vId})`)
+          .order('created_at', { ascending: true });
 
         if (!error && dbMessages && Array.isArray(dbMessages)) {
           const mapped: ChatMessage[] = dbMessages.map((m: any) => {
@@ -1938,15 +1882,10 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       });
 
       // 4. Update local server API endpoint if active
-      const editAuthHeaders = isOwner ? await getAuthenticatedBearerHeaders() : {};
-      fetch(`/api/chats/${encodeURIComponent(activeConversation.id)}/messages/${encodeURIComponent(messageId)}`, {
+      fetch(`/api/chats/${activeConversation.id}/messages/${messageId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...editAuthHeaders },
-        body: JSON.stringify({
-          text: trimmed,
-          content: serialized,
-          visitorId: !isOwner ? (visitorIdRef.current || getStoredVisitorId()) : undefined,
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: trimmed, content: serialized }),
       }).catch(() => {});
 
       window.dispatchEvent(new CustomEvent('fesline_chats_updated'));
@@ -2268,10 +2207,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
         // Secondary background push to local dev server only when on localhost
         if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-          const ownerAuthHeaders = await getAuthenticatedBearerHeaders();
           fetch('/api/chats/send', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...ownerAuthHeaders },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               conversationId: targetOwnerConvId,
               message: festusMsg,
@@ -2585,10 +2523,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
         // Secondary background push to local dev server only when on localhost
         if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
-          const ownerAuthHeaders = await getAuthenticatedBearerHeaders();
           fetch('/api/chats/send', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...ownerAuthHeaders },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               conversationId: targetOwnerConvId,
               message: festusMsg,

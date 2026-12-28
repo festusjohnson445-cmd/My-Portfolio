@@ -7,7 +7,6 @@ import {
   isEmailConfirmedUser,
   isRealOwnerUser,
   getSessionAalClaim,
-  getAuthenticatedBearerHeaders,
 } from './supabase';
 
 export {
@@ -38,7 +37,7 @@ export interface LiveAdminAal2Status {
   transientError?: boolean;
 }
 
-export function isTransientAuthNetworkError(errOrMsg?: unknown): boolean {
+function isTransientAuthNetworkError(errOrMsg?: unknown): boolean {
   const msg = String(
     typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg as any)?.message || errOrMsg || ''
   ).toLowerCase();
@@ -71,19 +70,6 @@ export function isTransientAuthNetworkError(errOrMsg?: unknown): boolean {
     msg.includes('503') ||
     msg.includes('504')
   );
-}
-
-export function formatAuthErrorMessage(
-  errOrMsg?: unknown,
-  fallback = 'Authentication failed. Please check your credentials and try again.'
-): string {
-  if (isTransientAuthNetworkError(errOrMsg)) {
-    return 'Unable to reach the authentication server. Please check your internet connection, disable any VPN/ad-blocker, and confirm your Supabase project is active (not paused) in the Supabase Dashboard.';
-  }
-  const msg = String(
-    typeof errOrMsg === 'string' ? errOrMsg : (errOrMsg as any)?.message || ''
-  ).trim();
-  return msg || fallback;
 }
 
 export interface TotpEnrollmentPayload {
@@ -515,23 +501,6 @@ export async function unenrollAdminFactor(
   return { ok: true };
 }
 
-async function fetchWithTimeout(
-  url: string,
-  options: RequestInit,
-  timeoutMs = 4000
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, {
-      ...options,
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
  * Server-backed rate limit inspection for login, MFA verification, and recovery actions.
  */
@@ -542,14 +511,10 @@ export async function checkAdminAuthRateLimit(
   try {
     const params = new URLSearchParams({ action });
     if (email) params.set('email', email.trim().toLowerCase());
-    const resp = await fetchWithTimeout(
-      `/api/admin/auth/status?${params.toString()}`,
-      {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      },
-      4000
-    );
+    const resp = await fetch(`/api/admin/auth/status?${params.toString()}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
     const json = await resp.json().catch(() => null);
     if (resp.status === 429 && json) {
       return {
@@ -582,23 +547,15 @@ export async function recordAdminAuthAttempt(params: {
   email?: string;
 }): Promise<AuthRateLimitStatus> {
   try {
-    const authHeaders = params.success ? await getAuthenticatedBearerHeaders() : {};
-    const resp = await fetchWithTimeout(
-      '/api/admin/auth/attempt',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders,
-        },
-        body: JSON.stringify({
-          action: params.action,
-          success: params.success,
-          email: params.email?.trim().toLowerCase() || undefined,
-        }),
-      },
-      4000
-    );
+    const resp = await fetch('/api/admin/auth/attempt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: params.action,
+        success: params.success,
+        email: params.email?.trim().toLowerCase() || undefined,
+      }),
+    });
     const json = await resp.json().catch(() => null);
     if (json) {
       return {

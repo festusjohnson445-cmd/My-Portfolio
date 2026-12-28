@@ -102,8 +102,6 @@ import {
   withCacheBuster,
   isRealOwnerUser,
   getAuthenticatedBearerHeaders,
-  readStoredSupabaseSessionSync,
-  clearExpiredLocalSupabaseSessionSync,
 } from '../utils/supabase';
 import {
   AUTHORIZED_ADMIN_EMAIL,
@@ -118,8 +116,6 @@ import {
   recordAdminAuthAttempt,
   sendAdminPasswordRecovery,
   signOutAdminSession,
-  isTransientAuthNetworkError,
-  formatAuthErrorMessage,
   type AdminTotpFactorInfo,
   type TotpEnrollmentPayload,
 } from '../utils/adminMfaAuth';
@@ -385,7 +381,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [editAvatar, setEditAvatar] = useState<string>(profileAvatar);
   const [optimisticAvatarUrl, setOptimisticAvatarUrl] = useState<string | null>(null);
   const [avatarImgError, setAvatarImgError] = useState(false);
-  const [avatarImgRetry, setAvatarImgRetry] = useState(0);
   const [bioSaveNotice, setBioSaveNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Delete Profile Picture Modal State
@@ -404,7 +399,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       await syncResetAvatar();
       setEditAvatar('');
       setAvatarImgError(false);
-      setAvatarImgRetry(0);
       setIsDeleteAvatarModalOpen(false);
       setBioSaveNotice({ text: 'Profile picture removed successfully.' });
       setTimeout(() => setBioSaveNotice(null), 4000);
@@ -417,26 +411,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   useEffect(() => {
     setAvatarImgError(false);
-    setAvatarImgRetry(0);
     if (!isEditingBio) {
       setEditBioForm(bioData);
       setEditAvatar(profileAvatar);
     }
-  }, [bioData, profileAvatar, profileUpdatedAt, isEditingBio]);
-
-  useEffect(() => {
-    const recoverAvatarOnWake = () => {
-      if (document.visibilityState && document.visibilityState !== 'visible') return;
-      setAvatarImgError(false);
-      setAvatarImgRetry(0);
-    };
-    window.addEventListener('online', recoverAvatarOnWake);
-    document.addEventListener('visibilitychange', recoverAvatarOnWake);
-    return () => {
-      window.removeEventListener('online', recoverAvatarOnWake);
-      document.removeEventListener('visibilitychange', recoverAvatarOnWake);
-    };
-  }, []);
+  }, [bioData, profileAvatar, isEditingBio]);
 
   // Lightbox preview for full image/document view
   const [selectedPreviewDoc, setSelectedPreviewDoc] = useState<DocumentItem | null>(null);
@@ -559,12 +538,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showRecoveryGuide, setShowRecoveryGuide] = useState(false);
   const [isAtsPreviewModalOpen, setIsAtsPreviewModalOpen] = useState(false);
-  const authModalOpenRef = useRef(false);
-  const authOpenSeqRef = useRef(0);
-
-  useEffect(() => {
-    authModalOpenRef.current = isAuthModalOpen;
-  }, [isAuthModalOpen]);
 
   useEffect(() => {
     setIsOwnerAuthenticated(syncIsOwner);
@@ -586,10 +559,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const resetAuthModalState = async (signOutPendingAal1 = false) => {
-    authOpenSeqRef.current += 1;
     const pendingFactorId = authStep === 'mfa_enroll' ? enrollmentData?.factorId : null;
     wipeEnrollmentMemory();
-    authModalOpenRef.current = false;
     setIsAuthModalOpen(false);
     setAuthError(null);
     setRecoveryNotice(null);
@@ -643,15 +614,38 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   // Listen for double-click lock event & Supabase PASSWORD_RECOVERY event
   useEffect(() => {
-    const handleOpenAuth = () => {
-      const seq = ++authOpenSeqRef.current;
+    const handleOpenAuth = async () => {
       setAuthError(null);
       setRecoveryNotice(null);
       setAuthPin('');
       setMfaCode('');
       setShowRecoveryGuide(false);
 
-      // Synchronously pre-fill remembered authorized owner email
+      // If user already has an AAL2 session or an AAL1 session waiting on MFA, handle cleanly
+      try {
+        const { data } = await supabase.auth.getSession();
+        const user = data?.session?.user;
+        if (user && isRealOwnerUser(user)) {
+          const live = await verifyLiveAdminAal2();
+          if (live.ok && live.user) {
+            setAuthenticatedUid(live.user.id);
+            syncSetOwner(true, live.user.id);
+            setIsOwnerAuthenticated(true);
+            showNotification('Chief Admin AAL2 session is already active.');
+            return;
+          }
+          try {
+            await routeAuthenticatedUserToMfaStep(user.email || AUTHORIZED_ADMIN_EMAIL);
+            setIsAuthModalOpen(true);
+            return;
+          } catch (mfaRouteErr: any) {
+            setAuthError(
+              mfaRouteErr?.message || 'Unable to load 2FA verification step. Please sign in again.'
+            );
+          }
+        }
+      } catch {}
+
       try {
         const rememberedEmail = localStorage.getItem('fesline_owner_supabase_email') || '';
         if (rememberedEmail && isAuthorizedAdminEmail(rememberedEmail)) {
@@ -659,49 +653,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         }
       } catch {}
 
-      // Open the modal IMMEDIATELY with zero network latency
       setAuthStep('credentials');
-      authModalOpenRef.current = true;
       setIsAuthModalOpen(true);
-
-      // Check localStorage synchronously; only probe live MFA/AAL2 in background if an unexpired owner session exists
-      const stored = readStoredSupabaseSessionSync();
-      if (!stored || stored.isExpired || !isRealOwnerUser(stored.user)) {
-        return;
-      }
-
-      void (async () => {
-        try {
-          const live = await verifyLiveAdminAal2();
-          if (authOpenSeqRef.current !== seq || !authModalOpenRef.current) return;
-          if (live.ok && live.user) {
-            authModalOpenRef.current = false;
-            setIsAuthModalOpen(false);
-            setAuthenticatedUid(live.user.id);
-            syncSetOwner(true, live.user.id);
-            setIsOwnerAuthenticated(true);
-            showNotification('Chief Admin AAL2 session is already active.');
-            return;
-          }
-          if (live.user && isRealOwnerUser(live.user) && !live.transientError) {
-            try {
-              await routeAuthenticatedUserToMfaStep(live.user.email || stored.user?.email || AUTHORIZED_ADMIN_EMAIL);
-            } catch (mfaRouteErr: any) {
-              if (authOpenSeqRef.current !== seq || !authModalOpenRef.current) return;
-              setAuthError(
-                formatAuthErrorMessage(
-                  mfaRouteErr,
-                  'Unable to load 2FA verification step. Please sign in again.'
-                )
-              );
-            }
-          }
-        } catch {}
-      })();
     };
 
     const handleOpenRecovery = () => {
-      authOpenSeqRef.current += 1;
       setAuthError(null);
       setRecoveryNotice(
         'Enter your new administrator password below. Once updated, you will still need to complete your 6-digit TOTP authenticator check.'
@@ -709,7 +665,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setNewPassword('');
       setConfirmPassword('');
       setAuthStep('recovery_reset');
-      authModalOpenRef.current = true;
       setIsAuthModalOpen(true);
     };
 
@@ -769,37 +724,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         return;
       }
 
-      authOpenSeqRef.current += 1;
-      clearExpiredLocalSupabaseSessionSync();
-
       const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password: cleanPassword,
       });
 
-      const isNetworkDrop = Boolean(error && isTransientAuthNetworkError(error));
-      const loginOk = Boolean(!error && data?.session && data?.user);
-      const attemptRes = isNetworkDrop
-        ? { blocked: false, remainingAttempts: 5, retryAfterSeconds: 0, message: undefined }
-        : await recordAdminAuthAttempt({
-            action: 'login',
-            success: loginOk,
-            email: cleanEmail,
-          });
+      const attemptRes = await recordAdminAuthAttempt({
+        action: 'login',
+        success: Boolean(!error && data?.session && data?.user),
+        email: cleanEmail,
+      });
 
-      if (!loginOk) {
+      if (error || !data?.session || !data?.user) {
         if (attemptRes.blocked) {
           setRateLimitSeconds(attemptRes.retryAfterSeconds);
         }
         setAuthError(
           attemptRes.blocked
             ? attemptRes.message || 'Too many failed attempts. Account temporarily rate-limited.'
-            : formatAuthErrorMessage(error, 'Invalid credentials. Please verify your email and password.')
+            : error?.message || 'Invalid credentials. Please verify your email and password.'
         );
         return;
       }
 
-      if (!isAuthorizedAdminEmail(data.user!.email) || (data.user as any).is_anonymous) {
+      if (!isAuthorizedAdminEmail(data.user.email) || (data.user as any).is_anonymous) {
         await signOutAdminSession('local');
         setAuthError('Unauthorized account rejected.');
         return;
@@ -814,12 +762,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       }
 
       setAuthPin('');
-      await routeAuthenticatedUserToMfaStep(data.user!.email || cleanEmail);
+      await routeAuthenticatedUserToMfaStep(data.user.email || cleanEmail);
     } catch (err: any) {
-      if (!isTransientAuthNetworkError(err)) {
-        await signOutAdminSession('local');
-      }
-      setAuthError(formatAuthErrorMessage(err, 'Unable to authenticate with Supabase Auth.'));
+      await signOutAdminSession('local');
+      setAuthError(err?.message || 'Unable to authenticate with Supabase Auth.');
     } finally {
       setIsAuthenticating(false);
     }
@@ -845,14 +791,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       }
 
       const verifyRes = await verifyAdminTotpChallenge(enrollmentData.factorId, mfaCode);
-      const isNetworkDrop = Boolean(!verifyRes.ok && isTransientAuthNetworkError(verifyRes.message));
-      const attemptRes = isNetworkDrop
-        ? { blocked: false, remainingAttempts: 5, retryAfterSeconds: 0, message: undefined }
-        : await recordAdminAuthAttempt({
-            action: 'mfa',
-            success: verifyRes.ok,
-            email: targetEmail,
-          });
+      const attemptRes = await recordAdminAuthAttempt({
+        action: 'mfa',
+        success: verifyRes.ok,
+        email: targetEmail,
+      });
 
       if (!verifyRes.ok || !verifyRes.user) {
         if (attemptRes.blocked) {
@@ -861,7 +804,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         setAuthError(
           attemptRes.blocked
             ? attemptRes.message || 'Too many failed verification attempts. Please wait.'
-            : formatAuthErrorMessage(verifyRes.message, 'Invalid 6-digit passcode. Confirm your Duo Mobile clock is synced.')
+            : verifyRes.message || 'Invalid 6-digit passcode. Confirm your Duo Mobile clock is synced.'
         );
         return;
       }
@@ -899,14 +842,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       }
 
       const verifyRes = await verifyAdminTotpChallenge(selectedFactorId, mfaCode);
-      const isNetworkDrop = Boolean(!verifyRes.ok && isTransientAuthNetworkError(verifyRes.message));
-      const attemptRes = isNetworkDrop
-        ? { blocked: false, remainingAttempts: 5, retryAfterSeconds: 0, message: undefined }
-        : await recordAdminAuthAttempt({
-            action: 'mfa',
-            success: verifyRes.ok,
-            email: targetEmail,
-          });
+      const attemptRes = await recordAdminAuthAttempt({
+        action: 'mfa',
+        success: verifyRes.ok,
+        email: targetEmail,
+      });
 
       if (!verifyRes.ok || !verifyRes.user) {
         if (attemptRes.blocked) {
@@ -915,7 +855,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         setAuthError(
           attemptRes.blocked
             ? attemptRes.message || 'Too many failed verification attempts. Please wait.'
-            : formatAuthErrorMessage(verifyRes.message, 'Invalid 6-digit TOTP passcode.')
+            : verifyRes.message || 'Invalid 6-digit TOTP passcode.'
         );
         return;
       }
@@ -2191,29 +2131,15 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
                 <div className="w-40 h-40 sm:w-48 sm:h-48 md:w-52 md:h-52 rounded-full overflow-hidden border-2 border-white/90 shadow-lg bg-slate-900 relative flex items-center justify-center">
                   {(optimisticAvatarUrl || (profileAvatar && !avatarImgError)) ? (
                     <img
-                      key={`${optimisticAvatarUrl || profileAvatar}_${avatarImgRetry}`}
-                      src={(() => {
-                        const base = optimisticAvatarUrl || withRecordVersion(profileAvatar, profileUpdatedAt);
-                        if (avatarImgRetry > 0 && base && /^https?:\/\//i.test(base)) {
-                          return `${base}${base.includes('?') ? '&' : '?'}_r=${avatarImgRetry}`;
-                        }
-                        return base;
-                      })()}
+                      key={optimisticAvatarUrl || profileAvatar}
+                      src={optimisticAvatarUrl || withRecordVersion(profileAvatar, profileUpdatedAt)}
                       alt="Festus, Olorunsogo Johnson - Profile Photo"
                       className="w-full h-full object-cover object-top transition-transform duration-300 group-hover:scale-105"
                       loading="eager"
                       decoding="sync"
-                      referrerPolicy="no-referrer"
                       onError={() => {
-                        if (optimisticAvatarUrl) {
-                          setOptimisticAvatarUrl(null);
-                          return;
-                        }
-                        if (avatarImgRetry < 1 && profileAvatar && /^https?:\/\//i.test(profileAvatar)) {
-                          setAvatarImgRetry((c) => c + 1);
-                        } else {
-                          setAvatarImgError(true);
-                        }
+                        if (optimisticAvatarUrl) setOptimisticAvatarUrl(null);
+                        setAvatarImgError(true);
                       }}
                     />
                   ) : (

@@ -38,7 +38,6 @@ import {
   ReaderAnnotation,
   ReaderHighlightRect,
 } from '../utils/supabase';
-import { formatAuthErrorMessage } from '../utils/adminMfaAuth';
 
 if (typeof window !== 'undefined') {
   try {
@@ -1137,7 +1136,7 @@ export const DocumentReaderModal: React.FC<DocumentReaderModalProps> = ({ doc, o
       if (authMode === 'signup') {
         const { data, error } = await supabase.auth.signUp({ email, password });
         if (error) {
-          setAuthMessage(formatAuthErrorMessage(error, 'Unable to create account. Please try again.'));
+          setAuthMessage(error.message);
         } else if (data?.user && !data.session) {
           setAuthMessage('Account created. Check your email to confirm, then sign in.');
           setAuthMode('signin');
@@ -1149,15 +1148,13 @@ export const DocumentReaderModal: React.FC<DocumentReaderModalProps> = ({ doc, o
       } else {
         const { data, error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) {
-          setAuthMessage(formatAuthErrorMessage(error, 'Unable to sign in. Please check your credentials and try again.'));
+          setAuthMessage(error.message);
         } else if (data?.user) {
           setAuthUser(data.user);
           setShowAuthPopover(false);
           setAuthPassword('');
         }
       }
-    } catch (err) {
-      setAuthMessage(formatAuthErrorMessage(err, 'Unable to complete authentication. Please try again.'));
     } finally {
       setAuthSubmitting(false);
     }

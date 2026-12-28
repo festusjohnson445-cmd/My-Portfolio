@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { BookOpen, Play, Wrench } from 'lucide-react';
 import type { MediaCardControlsConfig } from '../utils/portfolioSupabase';
 
@@ -22,12 +22,6 @@ function resolveCardAspect(ratio?: string): string {
   return '16/10';
 }
 
-function withRetryParam(url: string, retryAttempt: number): string {
-  if (retryAttempt <= 0 || !url || url.startsWith('data:') || url.startsWith('blob:')) return url;
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}_r=${retryAttempt}`;
-}
-
 export const CardTopMedia: React.FC<CardTopMediaProps> = ({
   title,
   category,
@@ -40,28 +34,7 @@ export const CardTopMedia: React.FC<CardTopMediaProps> = ({
   imageControls,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
-  const [imgRetry, setImgRetry] = useState(0);
   const [posterFailed, setPosterFailed] = useState(false);
-  const [posterRetry, setPosterRetry] = useState(0);
-
-  useEffect(() => {
-    setImgFailed(false);
-    setImgRetry(0);
-  }, [imageUrl]);
-
-  useEffect(() => {
-    setPosterFailed(false);
-    setPosterRetry(0);
-  }, [posterUrl, videoUrl]);
-
-  useEffect(() => {
-    const handleOnline = () => {
-      setImgFailed(false);
-      setPosterFailed(false);
-    };
-    window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
-  }, []);
 
   const hasValidImg = Boolean(imageUrl && imageUrl.trim() && !imgFailed);
   const hasValidVid = Boolean(!hasValidImg && videoUrl && videoUrl.trim());
@@ -84,26 +57,19 @@ export const CardTopMedia: React.FC<CardTopMediaProps> = ({
       ? 'relative w-full aspect-[16/10] sm:aspect-auto sm:w-60 md:w-64 sm:min-h-[205px] shrink-0 overflow-hidden border-b sm:border-b-0 sm:border-r border-slate-200/90'
       : 'relative w-full overflow-hidden border-b border-slate-200/90';
 
-  if (hasValidImg && imageUrl) {
-    const effectiveSrc = withRetryParam(imageUrl, imgRetry);
+  if (hasValidImg) {
     return (
       <div
         className={`${frameClass} bg-slate-100 flex items-center justify-center`}
         style={aspect ? { aspectRatio: aspect } : undefined}
       >
         <img
-          src={effectiveSrc}
+          src={imageUrl}
           alt={title}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => {
-            if (imgRetry < 1 && /^https?:\/\//i.test(imageUrl)) {
-              setImgRetry((c) => c + 1);
-            } else {
-              setImgFailed(true);
-            }
-          }}
+          onError={() => setImgFailed(true)}
           style={safeZoom > 1 ? { transform: `scale(${safeZoom})`, transformOrigin: 'center center' } : undefined}
           className={`w-full h-full ${fitClass} object-center block transition-transform duration-300 group-hover:scale-[1.03]`}
         />
@@ -118,20 +84,14 @@ export const CardTopMedia: React.FC<CardTopMediaProps> = ({
         className={`${frameClass} bg-slate-950 flex items-center justify-center`}
         style={aspect ? { aspectRatio: aspect } : { aspectRatio: layout === 'featured' ? undefined : '16/10' }}
       >
-        {hasValidPoster && posterUrl ? (
+        {hasValidPoster ? (
           <img
-            src={withRetryParam(posterUrl, posterRetry)}
+            src={posterUrl}
             alt={title}
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => {
-              if (posterRetry < 1 && /^https?:\/\//i.test(posterUrl)) {
-                setPosterRetry((c) => c + 1);
-              } else {
-                setPosterFailed(true);
-              }
-            }}
+            onError={() => setPosterFailed(true)}
             className="w-full h-full object-cover object-center block transition-transform duration-300 group-hover:scale-[1.03]"
           />
         ) : (

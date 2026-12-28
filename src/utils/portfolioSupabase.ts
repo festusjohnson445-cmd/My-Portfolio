@@ -7,7 +7,6 @@ import {
   getValidatedSession,
   isRealOwnerUser,
   getSessionAalClaim,
-  normalizePermanentSupabaseUrl,
 } from './supabase';
 import { probeLocalFileDuration, setCachedMediaDuration } from './mediaMetadata';
 
@@ -2230,37 +2229,6 @@ function deduplicateProjectsList(list: PortfolioProject[]): PortfolioProject[] {
   return out;
 }
 
-function normalizeMediaAssetItem(raw: any): MediaAssetItem {
-  if (!raw || typeof raw !== 'object') {
-    const strUrl = typeof raw === 'string' ? normalizePermanentSupabaseUrl(raw) : '';
-    return { title: '', url: strUrl };
-  }
-  const normalizedUrl = normalizePermanentSupabaseUrl(raw.url || raw.publicUrl || '');
-  const normalizedAvif = raw.avifUrl ? normalizePermanentSupabaseUrl(raw.avifUrl) : undefined;
-  const normalizedWebp = raw.webpUrl ? normalizePermanentSupabaseUrl(raw.webpUrl) : undefined;
-  const normalizedJpeg = raw.jpegUrl ? normalizePermanentSupabaseUrl(raw.jpegUrl) : undefined;
-  const normalizedMobile = raw.mobileUrl ? normalizePermanentSupabaseUrl(raw.mobileUrl) : undefined;
-  const normalizedPoster = raw.posterUrl ? normalizePermanentSupabaseUrl(raw.posterUrl) : undefined;
-  const normalizedVtt = raw.vttThumbnailsUrl ? normalizePermanentSupabaseUrl(raw.vttThumbnailsUrl) : undefined;
-  const normalizedSub = raw.subtitleUrl ? normalizePermanentSupabaseUrl(raw.subtitleUrl) : undefined;
-  return {
-    ...raw,
-    url: normalizedUrl,
-    ...(normalizedAvif ? { avifUrl: normalizedAvif } : {}),
-    ...(normalizedWebp ? { webpUrl: normalizedWebp } : {}),
-    ...(normalizedJpeg ? { jpegUrl: normalizedJpeg } : {}),
-    ...(normalizedMobile ? { mobileUrl: normalizedMobile } : {}),
-    ...(normalizedPoster ? { posterUrl: normalizedPoster } : {}),
-    ...(normalizedVtt ? { vttThumbnailsUrl: normalizedVtt } : {}),
-    ...(normalizedSub ? { subtitleUrl: normalizedSub } : {}),
-  };
-}
-
-function coerceMediaArray(raw: unknown): MediaAssetItem[] {
-  const arr = safeParseJsonArray(raw);
-  return arr.filter(Boolean).map(normalizeMediaAssetItem);
-}
-
 function mapDbRowToProject(row: any): PortfolioProject {
   const rawSpecs = Array.isArray(row.specifications) ? row.specifications : [];
   const hiddenInscr = rawSpecs.find((s: any) => s?.label === '__hero_inscription__');
@@ -2276,12 +2244,12 @@ function mapDbRowToProject(row: any): PortfolioProject {
     row.form_format === 'showcase' || hiddenFormFormat?.value === 'showcase'
       ? 'showcase'
       : 'general';
-  const resolvedShowcasePdfs = coerceMediaArray(
-    Array.isArray(row.showcase_pdfs) ? row.showcase_pdfs : hiddenShowcasePdfs?.value
-  );
-  const resolvedShowcaseImages = coerceMediaArray(
-    Array.isArray(row.showcase_images) ? row.showcase_images : hiddenShowcaseImages?.value
-  );
+  const resolvedShowcasePdfs = Array.isArray(row.showcase_pdfs)
+    ? row.showcase_pdfs
+    : safeParseJsonArray(hiddenShowcasePdfs?.value);
+  const resolvedShowcaseImages = Array.isArray(row.showcase_images)
+    ? row.showcase_images
+    : safeParseJsonArray(hiddenShowcaseImages?.value);
 
   return {
     id: row.id,
@@ -2297,18 +2265,18 @@ function mapDbRowToProject(row: any): PortfolioProject {
     objectives: row.objectives || '',
     methodology: row.methodology || '',
     specifications: cleanSpecs,
-    cadDrawings: coerceMediaArray(row.cad_drawings),
+    cadDrawings: Array.isArray(row.cad_drawings) ? row.cad_drawings : [],
     isCadProject: Boolean(row.is_cad_project),
     cadModelType: row.cad_model_type || '',
-    thumbnailUrl: normalizePermanentSupabaseUrl(row.thumbnail_url || ''),
-    images: coerceMediaArray(row.images),
-    videos: coerceMediaArray(row.videos),
+    thumbnailUrl: row.thumbnail_url || '',
+    images: Array.isArray(row.images) ? row.images : [],
+    videos: Array.isArray(row.videos) ? row.videos : [],
     showcasePdfs: resolvedShowcasePdfs,
     showcaseImages: resolvedShowcaseImages,
     toolsUsed: Array.isArray(row.tools_used) ? row.tools_used : [],
     results: row.results || '',
     demoLinks: Array.isArray(row.demo_links) ? row.demo_links : [],
-    documents: coerceMediaArray(row.documents),
+    documents: Array.isArray(row.documents) ? row.documents : [],
     isFeatured: Boolean(row.is_featured),
     status: (row.status as PortfolioProject['status']) || 'published',
     sortOrder: typeof row.sort_order === 'number' ? row.sort_order : 0,
@@ -2678,13 +2646,8 @@ export function subscribeToProjectsRealtime(
 // ============================================================================
 
 function mapDbRowToArticle(row: any): PortfolioArticle {
-  const rawHeroObj: ArticleHeroMedia =
+  const heroMediaObj: ArticleHeroMedia =
     row.hero_media && typeof row.hero_media === 'object' ? row.hero_media : { type: 'none' };
-  const heroMediaObj: ArticleHeroMedia = {
-    ...rawHeroObj,
-    ...(rawHeroObj.url ? { url: normalizePermanentSupabaseUrl(rawHeroObj.url) } : {}),
-    ...(rawHeroObj.posterUrl ? { posterUrl: normalizePermanentSupabaseUrl(rawHeroObj.posterUrl) } : {}),
-  };
   const resolvedInscription =
     (typeof row.hero_inscription === 'string' && row.hero_inscription) ||
     heroMediaObj.inscription ||
@@ -2703,18 +2666,18 @@ function mapDbRowToArticle(row: any): PortfolioArticle {
     readingTime: row.reading_time || estimateReadingTime(row.content || ''),
     authorName: row.author_name || 'Contributor',
     isAdminAuthor: Boolean(row.is_admin_author),
-    thumbnailUrl: normalizePermanentSupabaseUrl(row.thumbnail_url || ''),
+    thumbnailUrl: row.thumbnail_url || '',
     heroMedia: heroMediaObj,
     heroInscription: resolvedInscription,
     tldr: row.tldr || '',
     toc: Array.isArray(row.toc) ? row.toc : [],
-    images: coerceMediaArray(row.images),
-    videos: coerceMediaArray(row.videos),
-    diagrams: coerceMediaArray(row.diagrams),
+    images: Array.isArray(row.images) ? row.images : [],
+    videos: Array.isArray(row.videos) ? row.videos : [],
+    diagrams: Array.isArray(row.diagrams) ? row.diagrams : [],
     codeBlocks: Array.isArray(row.code_blocks) ? row.code_blocks : [],
     chartData: Array.isArray(row.chart_data) ? row.chart_data : [],
     bomItems: Array.isArray(row.bom_items) ? row.bom_items : [],
-    attachments: coerceMediaArray(row.attachments),
+    attachments: Array.isArray(row.attachments) ? row.attachments : [],
     tags: Array.isArray(row.tags) ? row.tags : [],
     likesCount: typeof row.likes_count === 'number' ? row.likes_count : 0,
     viewsCount: typeof row.views_count === 'number' ? row.views_count : 0,
@@ -3950,16 +3913,6 @@ export function useWebsiteSettingsSync(): WebsiteSettings {
     };
     window.addEventListener(EVENT_WEBSITE_SETTINGS_UPDATED, onLocalUpdate);
 
-    let lastWakeRefreshAt = 0;
-    const handleWakeSync = () => {
-      if (document.visibilityState && document.visibilityState !== 'visible') return;
-      if (Date.now() - lastWakeRefreshAt < 20_000) return;
-      lastWakeRefreshAt = Date.now();
-      fetchWebsiteSettingsFromSupabase(true).then(setSettings).catch(() => {});
-    };
-    window.addEventListener('online', handleWakeSync);
-    document.addEventListener('visibilitychange', handleWakeSync);
-
     websiteSettingsSubscribers += 1;
     if (!sharedWebsiteSettingsChannel) {
       try {
@@ -3993,8 +3946,6 @@ export function useWebsiteSettingsSync(): WebsiteSettings {
 
     return () => {
       window.removeEventListener(EVENT_WEBSITE_SETTINGS_UPDATED, onLocalUpdate);
-      window.removeEventListener('online', handleWakeSync);
-      document.removeEventListener('visibilitychange', handleWakeSync);
       websiteSettingsSubscribers = Math.max(0, websiteSettingsSubscribers - 1);
       if (websiteSettingsSubscribers === 0 && sharedWebsiteSettingsChannel) {
         const ch = sharedWebsiteSettingsChannel;
@@ -4082,49 +4033,36 @@ export async function listBucketMediaFiles(
   const runFetch = (async () => {
     try {
       const results: BucketFileItem[] = [];
-      let storageClient = supabase;
-      let [{ data: rootItems, error }, assetRecords] = await Promise.all([
-        storageClient.storage
+      const [{ data: rootItems, error }, assetRecords] = await Promise.all([
+        supabase.storage
           .from(bucket)
           .list('', { limit: 200, sortBy: { column: 'created_at', order: 'desc' } }),
         fetchMediaAssetsFromSupabase(bucket, forceRefresh).catch(() => []),
       ]);
-      if (error || !Array.isArray(rootItems)) {
-        const retry = await publicAnonSupabase.storage
-          .from(bucket)
-          .list('', { limit: 200, sortBy: { column: 'created_at', order: 'desc' } });
-        if (!retry.error && Array.isArray(retry.data)) {
-          storageClient = publicAnonSupabase;
-          rootItems = retry.data;
-          error = null;
-        }
-      }
       if (error || !Array.isArray(rootItems)) return getCachedBucketMediaFiles(bucket);
 
     const metaByKey = new Map<string, MediaAssetRecord>();
     for (const rec of assetRecords) {
-      if (rec.primaryUrl) metaByKey.set(normalizePermanentSupabaseUrl(rec.primaryUrl), rec);
+      if (rec.primaryUrl) metaByKey.set(rec.primaryUrl, rec);
       if (rec.storagePath) metaByKey.set(rec.storagePath, rec);
     }
 
     const attachOptimizationMeta = (item: BucketFileItem): BucketFileItem => {
-      const normUrl = normalizePermanentSupabaseUrl(item.publicUrl);
-      const rec = metaByKey.get(normUrl) || metaByKey.get(item.path);
-      if (!rec) return { ...item, publicUrl: normUrl };
+      const rec = metaByKey.get(item.publicUrl) || metaByKey.get(item.path);
+      if (!rec) return item;
       return {
         ...item,
-        publicUrl: normUrl,
-        avifUrl: rec.avifUrl ? normalizePermanentSupabaseUrl(rec.avifUrl) : undefined,
-        webpUrl: rec.webpUrl ? normalizePermanentSupabaseUrl(rec.webpUrl) : undefined,
-        jpegUrl: rec.jpegUrl ? normalizePermanentSupabaseUrl(rec.jpegUrl) : undefined,
-        mobileUrl: rec.mobileUrl ? normalizePermanentSupabaseUrl(rec.mobileUrl) : undefined,
-        responsiveUrl: rec.mobileUrl ? normalizePermanentSupabaseUrl(rec.mobileUrl) : undefined,
-        posterUrl: rec.posterUrl ? normalizePermanentSupabaseUrl(rec.posterUrl) : undefined,
-        vttThumbnailsUrl: rec.vttThumbnailsUrl ? normalizePermanentSupabaseUrl(rec.vttThumbnailsUrl) : undefined,
+        avifUrl: rec.avifUrl,
+        webpUrl: rec.webpUrl,
+        jpegUrl: rec.jpegUrl,
+        mobileUrl: rec.mobileUrl,
+        responsiveUrl: rec.mobileUrl,
+        posterUrl: rec.posterUrl,
+        vttThumbnailsUrl: rec.vttThumbnailsUrl,
         av1Urls: rec.av1Urls,
         h264Urls: rec.h264Urls,
-        fallbackVideoUrl: normalizePermanentSupabaseUrl(rec.h264Urls?.['1080p'] || rec.h264Urls?.['720p'] || ''),
-        hdVideoUrl: normalizePermanentSupabaseUrl(rec.av1Urls?.['1080p'] || rec.h264Urls?.['1080p'] || ''),
+        fallbackVideoUrl: rec.h264Urls?.['1080p'] || rec.h264Urls?.['720p'],
+        hdVideoUrl: rec.av1Urls?.['1080p'] || rec.h264Urls?.['1080p'],
         format: rec.format,
         optimizedResolution: rec.resolution,
         originalBytes: rec.originalBytes,
@@ -4143,14 +4081,14 @@ export async function listBucketMediaFiles(
         folderNames.push(item.name);
       } else {
         if (isInternalSidecarFile(item.name)) continue;
-        const { data: pub } = storageClient.storage.from(bucket).getPublicUrl(item.name);
+        const { data: pub } = supabase.storage.from(bucket).getPublicUrl(item.name);
         const mimeType = (item.metadata as any)?.mimetype;
         results.push(
           attachOptimizationMeta({
             bucket,
             name: item.name,
             path: item.name,
-            publicUrl: normalizePermanentSupabaseUrl(pub?.publicUrl || ''),
+            publicUrl: pub?.publicUrl || '',
             size: (item.metadata as any)?.size,
             mimeType,
             mediaKind: inferBucketMediaKind(item.name, mimeType),
@@ -4164,7 +4102,7 @@ export async function listBucketMediaFiles(
     if (folderNames.length > 0) {
       const subResults = await Promise.all(
         folderNames.map(async (folder) => {
-          const { data: subItems } = await storageClient.storage
+          const { data: subItems } = await supabase.storage
             .from(bucket)
             .list(folder, { limit: 200, sortBy: { column: 'created_at', order: 'desc' } });
           return { folder, subItems: Array.isArray(subItems) ? subItems : [] };
@@ -4175,14 +4113,14 @@ export async function listBucketMediaFiles(
           if (!sub.name || !sub.id || sub.name === '.emptyFolderPlaceholder') continue;
           if (isInternalSidecarFile(sub.name)) continue;
           const fullPath = `${folder}/${sub.name}`;
-          const { data: pub } = storageClient.storage.from(bucket).getPublicUrl(fullPath);
+          const { data: pub } = supabase.storage.from(bucket).getPublicUrl(fullPath);
           const mimeType = (sub.metadata as any)?.mimetype;
           results.push(
             attachOptimizationMeta({
               bucket,
               name: sub.name,
               path: fullPath,
-              publicUrl: normalizePermanentSupabaseUrl(pub?.publicUrl || ''),
+              publicUrl: pub?.publicUrl || '',
               size: (sub.metadata as any)?.size,
               mimeType,
               mediaKind: inferBucketMediaKind(sub.name, mimeType),
