@@ -119,7 +119,7 @@ export const SeasonalAnimationOverlay: React.FC<SeasonalAnimationOverlayProps> =
       )}
 
       {/* Christmas: Soft Winter Snowfall */}
-      {activePreset.effect === 'snowfall' &&
+      {(activePreset.effect === 'snowfall' || activePreset.effect === 'santa_sleigh') &&
         particles.map((p) => (
           <span
             key={p.id}
@@ -135,6 +135,99 @@ export const SeasonalAnimationOverlay: React.FC<SeasonalAnimationOverlayProps> =
             }
           />
         ))}
+
+      {/* Christmas: Santa Claus in a Sleigh Pulled by Reindeer gliding across the sky */}
+      {activePreset.effect === 'santa_sleigh' && (
+        <div
+          className={`seasonal-anim-particle absolute left-0 ${contained ? 'top-6' : 'top-20 sm:top-24'} pointer-events-none select-none`}
+          style={{
+            animation: `santaSleighGlide ${contained ? '9s' : '18s'} linear 0.4s infinite`,
+            willChange: 'transform, opacity',
+          }}
+        >
+          <svg
+            viewBox="0 0 360 88"
+            className={contained ? 'w-56 h-14 drop-shadow-md' : 'w-72 sm:w-80 h-16 sm:h-20 drop-shadow-[0_6px_16px_rgba(15,23,42,0.45)]'}
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            {/* Glowing gold trail */}
+            <path
+              d="M6 62 C36 58, 66 64, 96 58"
+              stroke="rgba(253,230,138,0.55)"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray="6 6"
+            />
+            {/* Sleigh runner */}
+            <path
+              d="M62 66 C74 66, 118 66, 134 62 C142 60, 146 53, 142 47"
+              stroke="#d97706"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+            />
+            <path d="M78 58 L78 66 M118 57 L118 65" stroke="#d97706" strokeWidth="2.6" />
+            {/* Sleigh body */}
+            <path
+              d="M66 42 L126 42 C131 42, 134 48, 131 55 C129 59, 122 60, 114 60 L74 60 C65 60, 62 52, 66 42 Z"
+              fill="#b91c1c"
+              stroke="#fde68a"
+              strokeWidth="1.6"
+            />
+            {/* Gift sack */}
+            <path
+              d="M72 42 C68 28, 86 24, 92 38 L94 42 Z"
+              fill="#92400e"
+              stroke="#f59e0b"
+              strokeWidth="1.2"
+            />
+            {/* Santa Claus */}
+            <circle cx="107" cy="27" r="6" fill="#fde68a" />
+            {/* Beard */}
+            <path d="M104 29 C106 36, 114 35, 114 29 Z" fill="#ffffff" />
+            {/* Hat */}
+            <path d="M101 25 C103 16, 111 16, 113 24 Z" fill="#dc2626" />
+            <circle cx="101" cy="20" r="2.1" fill="#ffffff" />
+            {/* Coat */}
+            <path d="M98 42 C99 33, 116 33, 117 42 Z" fill="#dc2626" />
+            <rect x="97" y="40" width="21" height="2.4" fill="#1e293b" />
+            {/* Reins */}
+            <path
+              d="M116 36 C158 46, 200 40, 294 34"
+              stroke="#fde68a"
+              strokeWidth="1.5"
+              strokeOpacity="0.85"
+            />
+            {/* Reindeer 1 (Back) */}
+            <g transform="translate(178, 22)" fill="#78350f">
+              <ellipse cx="22" cy="24" rx="14" ry="7" />
+              <path d="M32 21 L40 10 L46 12 L42 18 L34 25 Z" />
+              <path d="M40 10 L38 2 M41 6 L35 4 M42 10 L46 2" stroke="#f5deb3" strokeWidth="1.4" strokeLinecap="round" />
+              <path d="M13 28 L8 42 M18 29 L16 43 M28 28 L31 41 M32 27 L38 40" stroke="#78350f" strokeWidth="2.4" strokeLinecap="round" />
+              <circle cx="8" cy="22" r="2" fill="#f5deb3" />
+            </g>
+            {/* Reindeer 2 (Middle) */}
+            <g transform="translate(230, 18)" fill="#92400e">
+              <ellipse cx="22" cy="24" rx="14" ry="7" />
+              <path d="M32 21 L40 10 L46 12 L42 18 L34 25 Z" />
+              <path d="M40 10 L38 2 M41 6 L35 4 M42 10 L46 2" stroke="#fde68a" strokeWidth="1.4" strokeLinecap="round" />
+              <path d="M13 28 L8 42 M18 29 L16 43 M28 28 L31 41 M32 27 L38 40" stroke="#92400e" strokeWidth="2.4" strokeLinecap="round" />
+              <circle cx="8" cy="22" r="2" fill="#f5deb3" />
+            </g>
+            {/* Reindeer 3 (Rudolph Lead) */}
+            <g transform="translate(284, 15)" fill="#78350f">
+              <ellipse cx="22" cy="24" rx="14" ry="7" />
+              <path d="M32 21 L40 10 L47 12 L42 18 L34 25 Z" />
+              <path d="M40 10 L38 2 M41 6 L35 4 M42 10 L46 2" stroke="#fde68a" strokeWidth="1.4" strokeLinecap="round" />
+              <path d="M13 28 L8 42 M18 29 L16 43 M28 28 L31 41 M32 27 L38 40" stroke="#78350f" strokeWidth="2.4" strokeLinecap="round" />
+              <circle cx="8" cy="22" r="2" fill="#f5deb3" />
+              {/* Glowing red Rudolph nose */}
+              <circle cx="47.5" cy="12" r="2.6" fill="#ef4444" />
+              <circle cx="47.5" cy="12" r="5" fill="rgba(239,68,68,0.35)" />
+            </g>
+          </svg>
+        </div>
+      )}
 
       {/* Christmas: Twinkling Fairy Lights */}
       {activePreset.effect === 'fairy_lights' && (
@@ -169,6 +262,81 @@ export const SeasonalAnimationOverlay: React.FC<SeasonalAnimationOverlayProps> =
           >
             ✦
           </span>
+        ))}
+
+      {/* New Year (Mature): Golden Horizon Fireworks — fine silk-gold ray starbursts */}
+      {activePreset.effect === 'golden_fireworks' &&
+        (contained
+          ? [
+              { left: '26%', top: '38%', delay: '0s', color: '#f5d07a' },
+              { left: '72%', top: '42%', delay: '1.5s', color: '#e2e8f0' },
+            ]
+          : [
+              { left: '16%', top: '24%', delay: '0s', color: '#f5d07a' },
+              { left: '82%', top: '20%', delay: '1.4s', color: '#e2e8f0' },
+              { left: '48%', top: '30%', delay: '2.9s', color: '#d4af37' },
+              { left: '30%', top: '46%', delay: '4.1s', color: '#cbd5e1' },
+            ]
+        ).map((burst, bIdx) => (
+          <div key={bIdx} className="absolute" style={{ left: burst.left, top: burst.top }}>
+            {Array.from({ length: 16 }, (_, rIdx) => (
+              <span
+                key={rIdx}
+                className="seasonal-anim-particle absolute origin-left rounded-full"
+                style={
+                  {
+                    width: contained ? '18px' : '28px',
+                    height: '1.5px',
+                    background: `linear-gradient(90deg, transparent, ${burst.color})`,
+                    '--deg': `${rIdx * 22.5}deg`,
+                    '--len': contained ? '28px' : '54px',
+                    animation: `goldenRayBurst 3.4s ease-out ${burst.delay} infinite`,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+          </div>
+        ))}
+
+      {/* New Year (Mature): Midnight Champagne Glow — serene rising warm bokeh orbs */}
+      {activePreset.effect === 'champagne_bokeh' &&
+        particles.slice(0, contained ? 14 : 24).map((p) => (
+          <span
+            key={p.id}
+            className="seasonal-anim-particle absolute bottom-0 rounded-full"
+            style={
+              {
+                left: p.left,
+                width: `${(p.size + 4) * (contained ? 0.9 : 1.45)}px`,
+                height: `${(p.size + 4) * (contained ? 0.9 : 1.45)}px`,
+                background:
+                  p.id % 3 === 0
+                    ? 'radial-gradient(circle, rgba(254,243,199,0.75) 0%, rgba(212,175,55,0.18) 65%, transparent 100%)'
+                    : 'radial-gradient(circle, rgba(248,250,252,0.65) 0%, rgba(148,163,184,0.15) 65%, transparent 100%)',
+                '--drift': p.sway,
+                animation: `champagneRise ${(7.5 + (p.id % 5) * 1.1).toFixed(2)}s ease-in-out ${p.delay} infinite`,
+              } as React.CSSProperties
+            }
+          />
+        ))}
+
+      {/* New Year (Mature): Gala Starlight Curtain — fine architectural descending shimmer streaks */}
+      {activePreset.effect === 'gala_starlight' &&
+        particles.slice(0, contained ? 12 : 22).map((p) => (
+          <span
+            key={p.id}
+            className="seasonal-anim-particle absolute -top-24 rounded-full"
+            style={{
+              left: p.left,
+              width: '1.5px',
+              height: `${contained ? 42 : 78 + (p.id % 4) * 18}px`,
+              background:
+                p.id % 2 === 0
+                  ? 'linear-gradient(180deg, transparent, rgba(245,208,122,0.85), transparent)'
+                  : 'linear-gradient(180deg, transparent, rgba(226,232,240,0.8), transparent)',
+              animation: `galaShimmer ${(5.2 + (p.id % 5) * 0.85).toFixed(2)}s linear ${p.delay} infinite`,
+            }}
+          />
         ))}
 
       {/* New Year: Champagne Fireworks */}
@@ -236,3 +404,4 @@ export const SeasonalAnimationOverlay: React.FC<SeasonalAnimationOverlayProps> =
     </div>
   );
 };
+

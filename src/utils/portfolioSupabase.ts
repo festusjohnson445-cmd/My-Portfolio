@@ -472,7 +472,18 @@ export interface SeasonalAnimationPresetItem {
   season: 'christmas' | 'new_year' | 'custom';
   name: string;
   description: string;
-  effect: 'snowfall' | 'fairy_lights' | 'golden_stars' | 'fireworks' | 'confetti' | 'midnight_sparkles' | 'custom_asset';
+  effect:
+    | 'snowfall'
+    | 'santa_sleigh'
+    | 'fairy_lights'
+    | 'golden_stars'
+    | 'fireworks'
+    | 'golden_fireworks'
+    | 'champagne_bokeh'
+    | 'gala_starlight'
+    | 'confetti'
+    | 'midnight_sparkles'
+    | 'custom_asset';
   assetUrl?: string;
   assetType?: 'json' | 'gif' | 'webp' | 'png' | 'svg';
   intensity?: 'subtle' | 'medium' | 'festive';
@@ -706,6 +717,15 @@ export const BUILT_IN_SEASONAL_ANIMATIONS: SeasonalAnimationPresetItem[] = [
     intensity: 'medium',
   },
   {
+    id: 'xmas-santa-sleigh',
+    season: 'christmas',
+    name: "Snowfall & Santa's Reindeer Sleigh",
+    description: 'Drifting winter snow with Santa Claus riding his sleigh pulled by reindeer across the sky',
+    effect: 'santa_sleigh',
+    color: '#fde68a',
+    intensity: 'medium',
+  },
+  {
     id: 'xmas-fairy-lights',
     season: 'christmas',
     name: 'Twinkling Fairy Lights',
@@ -721,6 +741,33 @@ export const BUILT_IN_SEASONAL_ANIMATIONS: SeasonalAnimationPresetItem[] = [
     description: 'Subtle champagne and crimson starlight accents floating gently',
     effect: 'golden_stars',
     color: '#f59e0b',
+    intensity: 'subtle',
+  },
+  {
+    id: 'ny-golden-horizon',
+    season: 'new_year',
+    name: 'Golden Horizon Fireworks',
+    description: 'Refined fine-lined silk-gold starburst arcs with graceful trailing embers',
+    effect: 'golden_fireworks',
+    color: '#d4af37',
+    intensity: 'medium',
+  },
+  {
+    id: 'ny-champagne-glow',
+    season: 'new_year',
+    name: 'Midnight Champagne Glow',
+    description: 'Soft warm ivory and amber effervescent orbs rising serenely like champagne',
+    effect: 'champagne_bokeh',
+    color: '#fde68a',
+    intensity: 'subtle',
+  },
+  {
+    id: 'ny-gala-curtain',
+    season: 'new_year',
+    name: 'Gala Starlight Curtain',
+    description: 'Architectural descending shimmer streaks in warm gold and ice silver',
+    effect: 'gala_starlight',
+    color: '#e2e8f0',
     intensity: 'subtle',
   },
   {

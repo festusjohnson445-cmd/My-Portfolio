@@ -1,28 +1,49 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Camera, Trash2, CheckCircle2, Key, History, AlertCircle, Copy, Check } from 'lucide-react';
+import {
+  X,
+  Camera,
+  Trash2,
+  CheckCircle2,
+  Key,
+  History,
+  AlertCircle,
+  Copy,
+  Check,
+  Mail,
+  Search,
+  UserPlus,
+  Loader2,
+} from 'lucide-react';
 import { compressAvatarToWebP } from '../utils/profileState';
 import {
   uploadVisitorAvatarToSupabaseBucket,
   saveVisitorProfileToSupabase,
+  lookupVisitorAccountsByEmail,
+  normalizeVisitorEmail,
   supabase,
+  type VisitorEmailAccountRecord,
 } from '../utils/supabase';
 
 export interface VisitorMessagingProfile {
   name: string;
+  email?: string;
   avatarUrl?: string;
   roleOrCompany?: string;
   avatarColor?: string;
 }
 
+const MAX_ACCOUNTS_PER_EMAIL = 3;
+
 interface VisitorProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentProfile: VisitorMessagingProfile;
-  onSave: (updated: VisitorMessagingProfile, accessKey: string) => void;
+  onSave: (updated: VisitorMessagingProfile, accessKey: string, isNewAccount?: boolean) => void;
   onRestoreSession?: (targetId: string) => Promise<boolean>;
   visitorId?: string;
   isMandatory?: boolean;
   isLoggedIn?: boolean;
+  initialTab?: 'create' | 'restore';
 }
 
 const PRESET_COLORS = [
@@ -35,6 +56,10 @@ const PRESET_COLORS = [
   'bg-teal-700',
 ];
 
+function isValidEmailFormat(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+}
+
 export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
   isOpen,
   onClose,
@@ -42,57 +67,80 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
   onSave,
   onRestoreSession,
   visitorId,
-  isMandatory = false,
   isLoggedIn = false,
+  initialTab = 'create',
 }) => {
-  const [activeTab, setActiveTab] = useState<'create' | 'restore'>('create');
-  
-  // Create profile state
+  const [activeTab, setActiveTab] = useState<'create' | 'restore'>(initialTab);
+  const [mode, setMode] = useState<'edit' | 'new'>(isLoggedIn ? 'edit' : 'new');
+
+  // Account form state
   const [name, setName] = useState(currentProfile.name || '');
+  const [email, setEmail] = useState(currentProfile.email || '');
   const [role, setRole] = useState(currentProfile.roleOrCompany || '');
   const [avatarUrl, setAvatarUrl] = useState(currentProfile.avatarUrl || '');
   const [avatarColor, setAvatarColor] = useState(currentProfile.avatarColor || 'bg-slate-700');
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Restore session state
+  // Restore session state (by ID or Email lookup)
   const [enteredKey, setEnteredKey] = useState('');
+  const [lookupEmail, setLookupEmail] = useState('');
+  const [foundAccounts, setFoundAccounts] = useState<VisitorEmailAccountRecord[]>([]);
+  const [emailSearched, setEmailSearched] = useState(false);
+  const [isSearchingEmail, setIsSearchingEmail] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [isRestoring, setIsLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Copy helper inside modal
   const [copiedKey, setCopiedKey] = useState(false);
 
-  const activeVisitorId = visitorId || localStorage.getItem('fesline_visitor_access_key') || '';
+  const activeVisitorId = visitorId || '';
 
   useEffect(() => {
     if (isOpen) {
-      setName(currentProfile.name || '');
+      setActiveTab(initialTab);
+      const startInEdit = Boolean(isLoggedIn && visitorId);
+      setMode(startInEdit ? 'edit' : 'new');
+      setName(startInEdit && currentProfile.name !== 'Visitor' ? currentProfile.name || '' : '');
+      setEmail(startInEdit ? currentProfile.email || '' : '');
+      setRole(startInEdit ? currentProfile.roleOrCompany || '' : '');
+      setAvatarUrl(startInEdit ? currentProfile.avatarUrl || '' : '');
+      setAvatarColor(startInEdit ? currentProfile.avatarColor || 'bg-slate-700' : 'bg-slate-700');
+      setRestoreError(null);
+      setEnteredKey('');
+      setLookupEmail('');
+      setFoundAccounts([]);
+      setEmailSearched(false);
+    }
+  }, [isOpen, currentProfile, isLoggedIn, visitorId, initialTab]);
+
+  if (!isOpen) return null;
+
+  const switchMode = (nextMode: 'edit' | 'new') => {
+    setMode(nextMode);
+    setRestoreError(null);
+    if (nextMode === 'new') {
+      setName('');
+      setEmail('');
+      setRole('');
+      setAvatarUrl('');
+      setAvatarColor('bg-slate-700');
+    } else {
+      setName(currentProfile.name !== 'Visitor' ? currentProfile.name || '' : '');
+      setEmail(currentProfile.email || '');
       setRole(currentProfile.roleOrCompany || '');
       setAvatarUrl(currentProfile.avatarUrl || '');
       setAvatarColor(currentProfile.avatarColor || 'bg-slate-700');
-      setRestoreError(null);
-      setEnteredKey('');
     }
-  }, [isOpen, currentProfile]);
-
-  if (!isOpen) return null;
+  };
 
   const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setIsUploading(true);
     try {
-      // 1. Compress to 400x400 WebP format at 80% quality
-      const compressed = await compressAvatarToWebP(file, 400, 0.80);
-
-      // Determine upload ID
-      let uploadId = activeVisitorId;
-      if (!uploadId) {
-        uploadId = `temp_${Date.now()}`;
-      }
-
-      // 2. Upload custom profile photo directly to Supabase Storage avatars bucket
+      const compressed = await compressAvatarToWebP(file, 400, 0.8);
+      const uploadId = activeVisitorId || `temp_${Date.now()}`;
       const uploadRes = await uploadVisitorAvatarToSupabaseBucket(compressed.dataUrl, uploadId);
       if (uploadRes && uploadRes.publicUrl) {
         setAvatarUrl(uploadRes.publicUrl);
@@ -111,40 +159,157 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Submit Profile Form: Manage guest visitor state entirely via localStorage without Supabase Auth
+  const handleLookupByEmail = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanEmail = normalizeVisitorEmail(lookupEmail);
+    if (!cleanEmail || !isValidEmailFormat(cleanEmail)) {
+      setRestoreError('Please enter a valid email address to find your account ID(s).');
+      return;
+    }
+
+    setIsSearchingEmail(true);
+    setRestoreError(null);
+    setEmailSearched(false);
+    try {
+      const matches = await lookupVisitorAccountsByEmail(cleanEmail);
+      setFoundAccounts(matches);
+      setEmailSearched(true);
+      if (matches.length === 0) {
+        setRestoreError(
+          `No existing chat accounts found for "${cleanEmail}". You can create a new account with this email.`
+        );
+      }
+    } catch (err: any) {
+      setRestoreError(err?.message || 'Unable to look up email right now.');
+    } finally {
+      setIsSearchingEmail(false);
+    }
+  };
+
+  const handleRestoreTarget = async (targetId: string) => {
+    const keyToSearch = targetId.trim();
+    if (!keyToSearch) {
+      setRestoreError('Please enter your Login ID.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setRestoreError(null);
+    try {
+      if (onRestoreSession) {
+        const success = await onRestoreSession(keyToSearch);
+        if (success) {
+          onClose();
+          return;
+        }
+        setRestoreError(`No session found matching "${keyToSearch}". Verify the ID or look up by email.`);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from('visitor_profiles')
+        .select('*')
+        .eq('visitor_id', keyToSearch)
+        .maybeSingle();
+
+      if (error) throw error;
+      if (!data) {
+        setRestoreError('Login ID not found. Please verify your ID or create a new account.');
+        return;
+      }
+
+      const restoredProfile: VisitorMessagingProfile = {
+        name: data.display_name || data.name || 'Visitor',
+        email: data.email || '',
+        roleOrCompany: data.role_subject || data.role_or_company || '',
+        avatarUrl: data.avatar_url || '',
+        avatarColor: data.avatar_color || 'bg-slate-700',
+      };
+
+      const restoredConvId = keyToSearch.startsWith('conv_') ? keyToSearch : `conv_${keyToSearch}`;
+      localStorage.setItem('visitor_id', keyToSearch);
+      localStorage.setItem('conversation_id', restoredConvId);
+      localStorage.setItem('fesline_current_conversation_id', restoredConvId);
+      localStorage.setItem(`fesline_inchat_auth_${keyToSearch}`, '1');
+      localStorage.setItem('display_name', restoredProfile.name);
+      localStorage.setItem('visitor_email', restoredProfile.email || '');
+      localStorage.setItem('visitor_profile', JSON.stringify(restoredProfile));
+      localStorage.setItem('fesline_visitor_messaging_profile', JSON.stringify(restoredProfile));
+      localStorage.setItem('fesline_visitor_access_key', keyToSearch);
+      localStorage.setItem('fesline_current_visitor_id', keyToSearch);
+
+      onSave(restoredProfile, keyToSearch, false);
+      onClose();
+    } catch (err: any) {
+      setRestoreError(err?.message || 'Error occurred while restoring account.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Submit Create New Account or Edit Existing Account
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const displayName = name.trim() || 'Visitor';
-    const roleSubject = role.trim() || 'Visitor Direct Chat';
+    const displayName = name.trim();
+    const normalizedEmail = normalizeVisitorEmail(email);
+    const roleSubject = role.trim();
 
-    setIsLoading(true);
+    if (!displayName) {
+      setRestoreError('Please enter your display name.');
+      return;
+    }
+
+    const isCreatingNew = mode === 'new' || !isLoggedIn || !activeVisitorId;
+
+    if (isCreatingNew && (!normalizedEmail || !isValidEmailFormat(normalizedEmail))) {
+      setRestoreError('Please enter a valid email address to create your chat account.');
+      return;
+    }
+    if (!isCreatingNew && normalizedEmail && !isValidEmailFormat(normalizedEmail)) {
+      setRestoreError('Please enter a valid email address.');
+      return;
+    }
+
+    setIsSubmitting(true);
     setRestoreError(null);
 
     try {
-      // Reuse existing visitorId when an already-logged-in user edits their Name & Photo;
-      // otherwise generate a fresh isolated visitor_id + conv_id on first InChat login.
-      const uuid = typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-      const accessKey = isLoggedIn && activeVisitorId ? activeVisitorId : `visitor_${uuid}`;
+      // Enforce maximum 3 accounts per email when creating a NEW chat account
+      if (isCreatingNew) {
+        const existingForEmail = await lookupVisitorAccountsByEmail(normalizedEmail);
+        if (existingForEmail.length >= MAX_ACCOUNTS_PER_EMAIL) {
+          setFoundAccounts(existingForEmail);
+          setLookupEmail(normalizedEmail);
+          setEmailSearched(true);
+          setActiveTab('restore');
+          setRestoreError(
+            `This email already has the maximum of ${MAX_ACCOUNTS_PER_EMAIL} accounts. Please restore one of your existing accounts below.`
+          );
+          return;
+        }
+      }
 
-      // Ensure single-thread conversation_id ('conv_' + visitor_id) is persisted directly in localStorage
+      const uuid =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      const accessKey = isCreatingNew ? `visitor_${uuid}` : activeVisitorId;
       const convId = `conv_${accessKey}`;
-      localStorage.setItem('conversation_id', convId);
-      localStorage.setItem('fesline_current_conversation_id', convId);
 
       const updatedProfile: VisitorMessagingProfile = {
         name: displayName,
-        roleOrCompany: roleSubject,
+        email: normalizedEmail || currentProfile.email || '',
+        roleOrCompany: roleSubject || undefined,
         avatarUrl: avatarUrl || undefined,
         avatarColor,
       };
 
-      // 3. Persist visitor_id, conversation_id, display_name, avatar_url, and role_subject directly in localStorage
       localStorage.setItem('visitor_id', accessKey);
       localStorage.setItem('conversation_id', convId);
+      localStorage.setItem('fesline_current_conversation_id', convId);
       localStorage.setItem(`fesline_inchat_auth_${accessKey}`, '1');
       localStorage.setItem('display_name', displayName);
+      localStorage.setItem('visitor_email', updatedProfile.email || '');
       localStorage.setItem('avatar_url', avatarUrl || '');
       localStorage.setItem('role_subject', roleSubject);
       localStorage.setItem('visitor_profile', JSON.stringify(updatedProfile));
@@ -152,139 +317,69 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
       localStorage.setItem('fesline_visitor_access_key', accessKey);
       localStorage.setItem('fesline_current_visitor_id', accessKey);
 
-      // 4. Save visitor profile to Supabase database wrapped in try/catch without wiping local state
       try {
         await saveVisitorProfileToSupabase({
           visitor_id: accessKey,
           display_name: displayName,
-          role_subject: roleSubject,
+          role_subject: roleSubject || 'Visitor Direct Chat',
           avatar_url: avatarUrl || '',
           avatar_color: avatarColor,
+          email: updatedProfile.email || undefined,
         });
       } catch (dbErr) {
         console.error('[Supabase Visitor Profile Save Error]:', dbErr);
       }
 
-      onSave(updatedProfile, accessKey);
+      onSave(updatedProfile, accessKey, isCreatingNew);
       onClose();
     } catch (err: any) {
-      console.error('Submit profile error:', err);
-      setRestoreError(err?.message || 'Failed to establish visitor credentials.');
+      setRestoreError(err?.message || 'Failed to save chat account.');
     } finally {
-      setIsLoading(false);
+      setIsSubmitting(false);
     }
   };
 
-  // Restore Session via Visitor ID / Key
-  const handleRestoreSession = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const keyToSearch = enteredKey.trim();
-    if (!keyToSearch) {
-      setRestoreError('Please enter your Visitor ID.');
-      return;
-    }
-
-    setIsLoading(true);
-    setRestoreError(null);
-
-    try {
-      if (onRestoreSession) {
-        const success = await onRestoreSession(keyToSearch);
-        if (success) {
-          onClose();
-          return;
-        } else {
-          setRestoreError(`No session found matching "${keyToSearch}". Check your Visitor ID or create a new profile.`);
-          return;
-        }
-      }
-
-      // 1. Direct query visitor_profiles by visitor_id without referencing non-existent id column
-      const { data, error } = await supabase
-        .from('visitor_profiles')
-        .select('*')
-        .eq('visitor_id', keyToSearch)
-        .maybeSingle();
-
-      if (error) {
-        console.error('Supabase query error on restore:', error);
-        throw error;
-      }
-
-      if (!data) {
-        setRestoreError('Visitor ID not found. Please verify the ID or create a new profile.');
-        return;
-      }
-
-      const restoredProfile: VisitorMessagingProfile = {
-        name: data.display_name || data.name || 'Visitor',
-        roleOrCompany: data.role_subject || data.role_or_company || 'Visitor Direct Chat',
-        avatarUrl: data.avatar_url || '',
-        avatarColor: data.avatar_color || 'bg-slate-700',
-      };
-
-      // 2. Persist visitor_id, conversation_id, display_name, and profile details directly in localStorage
-      const restoredConvId = keyToSearch.startsWith('conv_') ? keyToSearch : `conv_${keyToSearch}`;
-      localStorage.setItem('visitor_id', keyToSearch);
-      localStorage.setItem('conversation_id', restoredConvId);
-      localStorage.setItem('fesline_current_conversation_id', restoredConvId);
-      localStorage.setItem(`fesline_inchat_auth_${keyToSearch}`, '1');
-      localStorage.setItem('display_name', restoredProfile.name);
-      localStorage.setItem('visitor_profile', JSON.stringify(restoredProfile));
-      localStorage.setItem('fesline_visitor_messaging_profile', JSON.stringify(restoredProfile));
-      localStorage.setItem('fesline_visitor_access_key', keyToSearch);
-      localStorage.setItem('fesline_current_visitor_id', keyToSearch);
-
-      onSave(restoredProfile, keyToSearch);
-      onClose();
-    } catch (err: any) {
-      console.error('Restore profile error:', err);
-      setRestoreError(err?.message || 'Error occurred while restoring profile.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const displayName = name.trim() || 'Visitor';
+  const displayName = name.trim() || 'User';
   const initialLetter = displayName.charAt(0).toUpperCase();
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-950/65 backdrop-blur-xs animate-fade-in font-sans">
-      {/* Compact reduced padding container */}
-      <div className="bg-white rounded-xl shadow-xl border border-slate-200 max-w-sm w-full p-4 sm:p-5 relative max-h-[90vh] overflow-y-auto">
-        
-        {/* Close/Dismiss Button */}
+      <div className="bg-white rounded-xl shadow-xl border border-slate-200 max-w-md w-full p-4 sm:p-5 relative max-h-[90vh] overflow-y-auto">
+        {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
           className="absolute right-3.5 top-3.5 p-1 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-500 transition-colors cursor-pointer"
-          title="Close Setup"
+          title="Close"
+          aria-label="Close"
         >
           <X className="w-3.5 h-3.5" />
         </button>
 
         {/* Modal Header */}
-        <div className="flex items-center gap-2 mb-3 pb-2 border-b border-slate-100">
+        <div className="flex items-center gap-2.5 mb-3 pb-2.5 border-b border-slate-100">
           <div className="w-8 h-8 rounded-lg bg-[#243346] text-white flex items-center justify-center shadow-xs shrink-0">
             <Key className="w-4 h-4 text-cyan-300" />
           </div>
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-900 truncate">
-              InChat Profile Setup
+              {activeTab === 'restore' ? 'Sign In / Restore Account' : mode === 'edit' ? 'Edit Profile' : 'Create Chat Account'}
             </h3>
-            <p className="text-[10.5px] text-slate-400 truncate">
-              Set your name & avatar or load a saved session
+            <p className="text-[10.5px] text-slate-500 truncate">
+              {activeTab === 'restore'
+                ? 'Restore by Login ID or find accounts using your email'
+                : 'Use your email to keep up to 3 recoverable chat accounts'}
             </p>
           </div>
         </div>
 
-        {/* Active Key Display */}
-        {activeVisitorId && (
-          <div className="mb-3.5 p-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px] flex items-center justify-between">
+        {/* Active Key Display (ONLY after visitor has logged in) */}
+        {isLoggedIn && activeVisitorId && (
+          <div className="mb-3 p-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px] flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
-              <Key className="w-3 h-3 text-slate-400 shrink-0" />
-              <span className="font-semibold text-slate-500 whitespace-nowrap">Your Visitor ID:</span>
-              <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-150 text-cyan-800 font-mono font-bold text-[10px] tracking-wider truncate max-w-[170px]">
+              <Key className="w-3 h-3 text-cyan-700 shrink-0" />
+              <span className="font-semibold text-slate-500 whitespace-nowrap">Active ID:</span>
+              <span className="px-1.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-900 font-mono font-bold text-[10px] truncate max-w-[180px]">
                 {activeVisitorId}
               </span>
             </div>
@@ -295,75 +390,109 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
                 setCopiedKey(true);
                 setTimeout(() => setCopiedKey(false), 2000);
               }}
-              className="p-1 rounded bg-white hover:bg-slate-150 border border-slate-250 text-slate-500 hover:text-slate-800 cursor-pointer shadow-2xs shrink-0"
-              title="Copy Visitor ID"
+              className="p-1 rounded bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 cursor-pointer shrink-0"
+              title="Copy Login ID"
             >
               {copiedKey ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
             </button>
           </div>
         )}
 
-        {/* Tab Navigation */}
+        {/* Primary Tab Navigation */}
         <div className="flex rounded-md bg-slate-100 p-0.5 mb-3.5 text-[11px]">
           <button
             type="button"
-            onClick={() => setActiveTab('create')}
-            className={`flex-1 py-1 rounded font-semibold transition-all cursor-pointer ${
-              activeTab === 'create' 
-                ? 'bg-white text-slate-950 shadow-xs' 
+            onClick={() => {
+              setActiveTab('create');
+              setRestoreError(null);
+            }}
+            className={`flex-1 py-1.5 rounded font-semibold transition-all cursor-pointer ${
+              activeTab === 'create'
+                ? 'bg-white text-slate-950 shadow-xs'
                 : 'text-slate-500 hover:text-slate-950'
             }`}
           >
-            Create Profile
+            {isLoggedIn ? 'Profile / New Account' : 'Create Account'}
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('restore')}
-            className={`flex-1 py-1 rounded font-semibold transition-all cursor-pointer ${
-              activeTab === 'restore' 
-                ? 'bg-white text-slate-950 shadow-xs' 
+            onClick={() => {
+              setActiveTab('restore');
+              setRestoreError(null);
+            }}
+            className={`flex-1 py-1.5 rounded font-semibold transition-all cursor-pointer ${
+              activeTab === 'restore'
+                ? 'bg-white text-slate-950 shadow-xs'
                 : 'text-slate-500 hover:text-slate-950'
             }`}
           >
-            Restore Session
+            Sign In / Restore
           </button>
         </div>
 
-        {/* Compact Error Alert */}
-        {restoreError && (
-          <div className="mb-3.5 p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[10.5px] flex items-start gap-1.5">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-            <span className="font-semibold leading-tight">{restoreError}</span>
+        {/* Mode switch when already logged in */}
+        {activeTab === 'create' && isLoggedIn && activeVisitorId && (
+          <div className="flex items-center gap-1.5 mb-3 text-[10.5px]">
+            <button
+              type="button"
+              onClick={() => switchMode('edit')}
+              className={`flex-1 py-1 px-2 rounded border font-semibold cursor-pointer transition-colors ${
+                mode === 'edit'
+                  ? 'border-cyan-800 bg-cyan-50 text-cyan-950'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              Update Current Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('new')}
+              className={`flex-1 py-1 px-2 rounded border font-semibold cursor-pointer transition-colors inline-flex items-center justify-center gap-1 ${
+                mode === 'new'
+                  ? 'border-cyan-800 bg-cyan-50 text-cyan-950'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <UserPlus className="w-3 h-3" />
+              <span>Start New Account</span>
+            </button>
           </div>
         )}
 
-        {/* TAB 1: CREATE OR UPDATE DETAILS */}
+        {/* Error Alert */}
+        {restoreError && (
+          <div className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] flex items-start gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span className="font-semibold leading-snug">{restoreError}</span>
+          </div>
+        )}
+
+        {/* TAB 1: CREATE NEW ACCOUNT / UPDATE PROFILE */}
         {activeTab === 'create' && (
-          <form onSubmit={handleSubmit} className="space-y-3.5 text-[11px]">
-            {/* Reduced Compact Avatar upload container */}
-            <div className="flex flex-col items-center justify-center p-2 bg-slate-50 rounded-lg border border-slate-150">
-              <div className="relative group mb-2 shrink-0">
-                {/* Compact circle */}
+          <form onSubmit={handleSubmit} className="space-y-3 text-[11px]">
+            {/* Avatar picker */}
+            <div className="flex flex-col items-center justify-center p-2 bg-slate-50 rounded-lg border border-slate-200">
+              <div className="relative mb-2 shrink-0">
                 <div className="w-14 h-14 rounded-full overflow-hidden border border-slate-200 shadow-xs bg-slate-200 flex items-center justify-center">
                   {avatarUrl ? (
                     <img src={avatarUrl} alt={displayName} className="w-full h-full object-cover" />
                   ) : (
-                    <div className={`w-full h-full ${avatarColor} text-white font-bold text-lg flex items-center justify-center`}>
+                    <div
+                      className={`w-full h-full ${avatarColor} text-white font-bold text-lg flex items-center justify-center`}
+                    >
                       {initialLetter}
                     </div>
                   )}
                 </div>
-
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   className="absolute bottom-0 right-0 p-1 rounded-full bg-[#243346] hover:bg-[#1a2533] text-white shadow-md cursor-pointer border border-white"
-                  title="Upload Image"
+                  title="Upload photo"
                 >
                   <Camera className="w-2.5 h-2.5" />
                 </button>
               </div>
-
               <input
                 type="file"
                 ref={fileInputRef}
@@ -371,32 +500,29 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
                 accept="image/*"
                 className="hidden"
               />
-
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploading}
-                  className="px-2 py-1 rounded bg-[#243346] hover:bg-[#1a2533] text-white font-semibold text-[9.5px] cursor-pointer"
+                  className="px-2 py-1 rounded bg-[#243346] hover:bg-[#1a2533] text-white font-semibold text-[10px] cursor-pointer"
                 >
-                  {isUploading ? 'uploading...' : 'Upload Avatar'}
+                  {isUploading ? 'Uploading...' : 'Upload Photo'}
                 </button>
                 {avatarUrl && (
                   <button
                     type="button"
                     onClick={handleRemoveAvatar}
-                    className="p-1 rounded border border-slate-300 hover:bg-red-50 text-slate-400 hover:text-red-600 cursor-pointer"
+                    className="p-1 rounded border border-slate-300 hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer"
                     title="Remove Photo"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
                 )}
               </div>
-
-              {/* Minimal Preset Colors picker */}
               {!avatarUrl && (
                 <div className="mt-2 flex items-center gap-1">
-                  <span className="text-[9px] text-slate-400 font-medium">Color:</span>
+                  <span className="text-[9.5px] text-slate-400 font-medium">Color:</span>
                   {PRESET_COLORS.map((col) => (
                     <button
                       key={col}
@@ -411,10 +537,10 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
               )}
             </div>
 
-            {/* Display Name Input */}
+            {/* Name */}
             <div>
               <label className="block font-bold text-slate-700 mb-0.5">
-                Your Display Name <span className="text-red-500">*</span>
+                Display Name <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
@@ -422,67 +548,68 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
                 placeholder="Enter your name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#243346] text-[11px] font-sans"
+                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#243346] text-[11px]"
               />
             </div>
 
-            {/* Role / Subject Input */}
+            {/* Email (required for new account, max 3 accounts per email) */}
             <div>
               <label className="block font-bold text-slate-700 mb-0.5">
-                Role / Subject (Optional)
+                Email Address {mode === 'new' && <span className="text-rose-500">*</span>}
+              </label>
+              <div className="relative">
+                <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required={mode === 'new'}
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full pl-8 pr-2.5 py-1.5 rounded border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#243346] text-[11px]"
+                />
+              </div>
+              <p className="text-[9.5px] text-slate-500 mt-0.5">
+                Used to recover your Login ID if forgotten (up to {MAX_ACCOUNTS_PER_EMAIL} accounts per email).
+              </p>
+            </div>
+
+            {/* Role / Subject */}
+            <div>
+              <label className="block font-bold text-slate-700 mb-0.5">
+                Role / Subject <span className="text-slate-400 font-normal">(Optional)</span>
               </label>
               <input
                 type="text"
-                placeholder="e.g. Hiring Manager, Engineering Lead"
+                placeholder="e.g. Project Inquiry, Recruiter"
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#243346] text-[11px] font-sans"
+                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#243346] text-[11px]"
               />
             </div>
 
-            {/* Live Preview Display */}
-            <div className="p-2 rounded-lg bg-slate-50 border border-slate-150">
-              <span className="block font-bold text-slate-400 text-[8.5px] uppercase tracking-wider mb-1">
-                Inbox Preview
-              </span>
-              <div className="flex items-center gap-2 p-1 rounded bg-white border border-slate-200">
-                <div className="w-6 h-6 rounded-full overflow-hidden shrink-0 shadow-3xs">
-                  {avatarUrl ? (
-                    <img src={avatarUrl} alt={displayName} className="w-full h-full object-cover" />
-                  ) : (
-                    <div className={`w-full h-full ${avatarColor} text-white font-bold text-[9px] flex items-center justify-center`}>
-                      {initialLetter}
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-bold text-slate-900 truncate text-[10px] leading-tight">{displayName}</p>
-                  <p className="text-[8px] text-slate-400 truncate leading-none">{role || 'Visitor Inquiry'}</p>
-                </div>
-                <span className="text-[8px] text-emerald-600 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-250 shrink-0">
-                  Verified
-                </span>
-              </div>
-            </div>
-
-            {/* Action Buttons */}
+            {/* Actions */}
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={onClose}
-                className="px-3 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer font-medium"
+                className="px-3 py-1.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer font-medium"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={isRestoring || isUploading}
-                className="px-3.5 py-1 rounded bg-[#243346] hover:bg-[#1a2533] text-white font-bold cursor-pointer flex items-center gap-1 shadow-xs transition-all"
+                disabled={isSubmitting || isUploading}
+                className="px-3.5 py-1.5 rounded bg-[#243346] hover:bg-[#1a2533] text-white font-bold cursor-pointer flex items-center gap-1.5 shadow-xs transition-all disabled:opacity-60"
               >
-                {isRestoring ? 'Saving...' : (
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5 text-cyan-300" />
-                    <span>Save Profile & Start Chat</span>
+                    <span>{mode === 'edit' ? 'Save Changes' : 'Create Account & Start Chat'}</span>
                   </>
                 )}
               </button>
@@ -490,49 +617,114 @@ export const VisitorProfileModal: React.FC<VisitorProfileModalProps> = ({
           </form>
         )}
 
-        {/* TAB 2: RESTORE CONVERSATION */}
+        {/* TAB 2: SIGN IN / RESTORE (BY LOGIN ID OR EMAIL LOOKUP) */}
         {activeTab === 'restore' && (
-          <form onSubmit={handleRestoreSession} className="space-y-3.5 text-[11px]">
-            <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-150 text-slate-700 leading-relaxed text-[10px]">
-              <span className="font-bold text-slate-800 flex items-center gap-1 mb-0.5">
-                <History className="w-3 h-3 text-cyan-600" /> Restore Account
-              </span>
-              Enter your saved Visitor ID (e.g. <span className="font-mono font-bold text-[9px]">visitor_...</span>) to restore your identity and message history instantly.
-            </div>
+          <div className="space-y-4 text-[11px]">
+            {/* Option A: Lookup by Email */}
+            <form onSubmit={handleLookupByEmail} className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
+              <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                <Mail className="w-3.5 h-3.5 text-cyan-700" />
+                <span>Forgot your Login ID? Find by Email</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="email"
+                  placeholder="Enter your email address"
+                  value={lookupEmail}
+                  onChange={(e) => setLookupEmail(e.target.value)}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-1 focus:ring-cyan-700 text-[11px]"
+                />
+                <button
+                  type="submit"
+                  disabled={isSearchingEmail}
+                  className="px-2.5 py-1.5 rounded bg-cyan-800 hover:bg-cyan-900 text-white font-semibold cursor-pointer shrink-0 inline-flex items-center gap-1 disabled:opacity-60"
+                >
+                  {isSearchingEmail ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
+                  <span>Find</span>
+                </button>
+              </div>
 
-            <div>
-              <label className="block font-bold text-slate-700 mb-0.5">
-                Visitor ID
-              </label>
+              {/* Matching Accounts List */}
+              {emailSearched && foundAccounts.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[10px] font-semibold text-slate-600">
+                    Found {foundAccounts.length} of {MAX_ACCOUNTS_PER_EMAIL} allowed account{foundAccounts.length === 1 ? '' : 's'}:
+                  </p>
+                  {foundAccounts.map((acc) => (
+                    <div
+                      key={acc.visitor_id}
+                      className="flex items-center justify-between gap-2 p-2 rounded-md bg-white border border-slate-200"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold text-slate-900 truncate">{acc.display_name}</p>
+                        <p className="text-[9.5px] font-mono text-cyan-800 truncate">{acc.visitor_id}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => handleRestoreTarget(acc.visitor_id)}
+                        className="px-2.5 py-1 rounded bg-[#243346] hover:bg-[#1a2533] text-white text-[10px] font-bold cursor-pointer shrink-0"
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  ))}
+                  {foundAccounts.length < MAX_ACCOUNTS_PER_EMAIL && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmail(lookupEmail);
+                        setMode('new');
+                        setActiveTab('create');
+                        setRestoreError(null);
+                      }}
+                      className="text-[10px] text-cyan-800 hover:underline font-semibold cursor-pointer pt-0.5"
+                    >
+                      + Create a new chat account with this email ({foundAccounts.length}/{MAX_ACCOUNTS_PER_EMAIL} used)
+                    </button>
+                  )}
+                </div>
+              )}
+            </form>
+
+            {/* Option B: Direct Restore by Login ID */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleRestoreTarget(enteredKey);
+              }}
+              className="space-y-2.5 pt-1"
+            >
+              <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5 text-cyan-700" />
+                <span>Restore Directly with Login ID</span>
+              </div>
               <input
                 type="text"
-                required
                 placeholder="e.g. visitor_9b1deb4d..."
                 value={enteredKey}
                 onChange={(e) => setEnteredKey(e.target.value)}
-                className="w-full px-3 py-1.5 rounded border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#243346] text-[11px] font-mono font-semibold text-center"
+                className="w-full px-3 py-1.5 rounded border border-slate-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#243346] text-[11px] font-mono font-semibold"
               />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-3 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer font-medium"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isRestoring}
-                className="px-3.5 py-1 rounded bg-[#243346] hover:bg-[#1a2533] text-white font-bold cursor-pointer flex items-center gap-1 shadow-xs transition-all"
-              >
-                {isRestoring ? 'Restoring...' : 'Restore Session'}
-              </button>
-            </div>
-          </form>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-3 py-1.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-50 cursor-pointer font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || !enteredKey.trim()}
+                  className="px-3.5 py-1.5 rounded bg-[#243346] hover:bg-[#1a2533] text-white font-bold cursor-pointer flex items-center gap-1 shadow-xs disabled:opacity-60"
+                >
+                  {isSubmitting ? 'Restoring...' : 'Restore Account'}
+                </button>
+              </div>
+            </form>
+          </div>
         )}
-
       </div>
     </div>
   );

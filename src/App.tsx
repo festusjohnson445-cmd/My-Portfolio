@@ -32,6 +32,8 @@ import {
 import {
   useWebsiteSettingsSync,
   BUILT_IN_THEMES,
+  applyWebsiteSettingsLocally,
+  saveWebsiteSettingsToSupabase,
   fetchProjectsFromSupabase,
   fetchArticlesFromSupabase,
   fetchExperiencesFromSupabase,
@@ -85,22 +87,24 @@ export default function App() {
   const activeTheme = resolveEffectiveTheme(baseTheme, userColorMode);
   const footerCfg = appearance.footerConfig;
   const seasonalCfg = appearance.seasonalAnimationConfig;
-  const [seasonalVisitorEnabled, setSeasonalVisitorEnabled] = useState<boolean>(() => {
+  const handleToggleSeasonalAnimation = async () => {
+    if (!isOwner) return;
+    const nextSettings = {
+      ...websiteSettings,
+      appearanceConfig: {
+        ...websiteSettings.appearanceConfig,
+        seasonalAnimationConfig: {
+          ...seasonalCfg,
+          enabled: !seasonalCfg.enabled,
+        },
+      },
+    };
+    applyWebsiteSettingsLocally(nextSettings);
     try {
-      const saved = localStorage.getItem('fesline_seasonal_anim_visitor_enabled');
-      return saved === null ? true : saved === '1';
-    } catch {
-      return true;
+      await saveWebsiteSettingsToSupabase(nextSettings);
+    } catch (err) {
+      console.warn('[Seasonal toggle save notice]:', err);
     }
-  });
-  const handleToggleSeasonalAnimation = () => {
-    setSeasonalVisitorEnabled((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('fesline_seasonal_anim_visitor_enabled', next ? '1' : '0');
-      } catch {}
-      return next;
-    });
   };
 
   const initialAuthHandledRef = useRef(false);
@@ -431,10 +435,10 @@ export default function App() {
         onSelectPart={handleSelectPart}
         onResumeClick={handleOneClickResumeDownload}
         resumeDownloadCount={resumeDownloadCount}
-        showSeasonalToggle={seasonalCfg.enabled}
-        seasonalVisitorEnabled={seasonalVisitorEnabled}
+        showSeasonalToggle={isOwner}
+        seasonalVisitorEnabled={seasonalCfg.enabled}
         onToggleSeasonalAnimation={handleToggleSeasonalAnimation}
-        seasonalLabel="Seasonal Animation"
+        seasonalLabel="Seasonal Animation (Admin)"
       />
 
       <main
@@ -734,7 +738,7 @@ export default function App() {
       {/* Seasonal Christmas & New Year Overlay */}
       <SeasonalAnimationOverlay
         config={seasonalCfg}
-        visitorEnabled={seasonalVisitorEnabled}
+        visitorEnabled={true}
       />
     </div>
   );

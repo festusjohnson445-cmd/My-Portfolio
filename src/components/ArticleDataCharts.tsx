@@ -61,9 +61,9 @@ const SingleDatasetCard: React.FC<{ chart: ArticleChartData; index: number }> = 
   chart,
   index,
 }) => {
-  const [selectedVisual, setSelectedVisual] = useState<ArticleChartVisualType>(
-    chart.chartType || 'bar'
-  );
+  const selectedVisual: ArticleChartVisualType = chart.chartType || 'bar';
+  const selectedVisualLabel =
+    CHART_CATEGORIES.find((c) => c.id === selectedVisual)?.label || 'Bar Chart';
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const items = chart.items || [];
@@ -276,31 +276,9 @@ const SingleDatasetCard: React.FC<{ chart: ArticleChartData; index: number }> = 
               <BarChart3 className="w-3.5 h-3.5 text-cyan-800" />
               <span>Visualization</span>
             </h4>
-            <div
-              role="tablist"
-              aria-label="Chart visualization mode"
-              className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-200/75 border border-slate-300/80"
-            >
-              {CHART_CATEGORIES.map((cat) => {
-                const active = selectedVisual === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setSelectedVisual(cat.id)}
-                    className={`px-2 py-1 rounded-md text-[10.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-white text-cyan-950 shadow-2xs border border-slate-300'
-                        : 'text-slate-600 hover:text-slate-950'
-                    }`}
-                  >
-                    {cat.label}
-                  </button>
-                );
-              })}
-            </div>
+            <span className="px-2.5 py-1 rounded-md bg-white text-cyan-950 text-[10.5px] font-semibold border border-slate-300 shadow-2xs whitespace-nowrap shrink-0">
+              {selectedVisualLabel}
+            </span>
           </div>
 
           {/* Chart Canvas Container */}

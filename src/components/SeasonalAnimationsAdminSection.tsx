@@ -133,9 +133,13 @@ export const SeasonalAnimationsAdminSection: React.FC<SeasonalAnimationsAdminSec
         }
         const validEffects = new Set([
           'snowfall',
+          'santa_sleigh',
           'fairy_lights',
           'golden_stars',
           'fireworks',
+          'golden_fireworks',
+          'champagne_bokeh',
+          'gala_starlight',
           'confetti',
           'midnight_sparkles',
         ]);

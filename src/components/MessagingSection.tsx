@@ -327,12 +327,14 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
   // For visitor: messaging profile state (picture, name, role)
   const [visitorProfile, setVisitorProfile] = useState<VisitorMessagingProfile>(getInitialVisitorProfile);
   const [isVisitorProfileModalOpen, setIsVisitorProfileModalOpen] = useState(false);
+  const [visitorModalInitialTab, setVisitorModalInitialTab] = useState<'create' | 'restore'>('create');
+  const [isLoginRequiredPopupOpen, setIsLoginRequiredPopupOpen] = useState(false);
 
-  // Lazy Visitor ID & Conversation State (Only populated after visitor logs in via InChat)
+  // Lazy Visitor ID & Conversation State (Only populated after visitor logs in or restores an account)
   const [visitorId, setVisitorId] = useState<string>(() => getStoredVisitorId());
   const [conversationId, setConversationId] = useState<string>(() => getStoredConversationId());
   const [resolvedOwnerId, setResolvedOwnerId] = useState<string>(() => ownerUid || localStorage.getItem('fesline_owner_supabase_uid') || 'a5eb7797-7da2-41ff-9547-3975af3958b7');
-  const myDeterministicConvId = useMemo(() => conversationId || (visitorId ? `conv_${visitorId}` : generateDeterministicConversationId(visitorId || 'guest', resolvedOwnerId)), [conversationId, visitorId, resolvedOwnerId]);
+  const myDeterministicConvId = useMemo(() => conversationId || (visitorId ? `conv_${visitorId}` : ''), [conversationId, visitorId]);
 
   // Explicit per-visitor InChat authentication tracking
   const getStoredInChatAuth = (vId: string): boolean => {
@@ -348,12 +350,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
   // Login tooltip on send button when unauthenticated visitor tries to send
   const [loginTooltipVisible, setLoginTooltipVisible] = useState(false);
 
-  // True once the specific visitor has logged in via InChat or restored an authenticated profile
+  // True ONLY once the specific visitor has explicitly logged in or restored an account
   const isVisitorLoggedIn = Boolean(
-    visitorId && (
-      hasInChatAuth ||
-      (visitorProfile.name && visitorProfile.name.trim() !== '' && visitorProfile.name.trim() !== 'Visitor')
-    )
+    visitorId && hasInChatAuth
   );
 
   useEffect(() => {
@@ -370,23 +369,31 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
   useEffect(() => {
     if (isOwner) return;
 
-    let savedVId = localStorage.getItem('visitor_id') || localStorage.getItem(STORAGE_KEY_VISITOR_ID) || localStorage.getItem('fesline_visitor_access_key') || '';
-    const savedDisplayName = localStorage.getItem('display_name') || 'Visitor';
+    const savedVId = localStorage.getItem('visitor_id') || localStorage.getItem(STORAGE_KEY_VISITOR_ID) || localStorage.getItem('fesline_visitor_access_key') || '';
+    const savedDisplayName = localStorage.getItem('display_name') || '';
 
-    // If no saved visitor_id in localStorage, assign a persistent anonymous visitor ID immediately
+    // Do NOT auto-generate a visitor ID on first load.
+    // Visitors start with a clean empty chat interface and only receive an ID after logging in or restoring.
     if (!savedVId) {
-      const uuid = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-      savedVId = `visitor_${uuid}`;
-      try {
-        localStorage.setItem('visitor_id', savedVId);
-        localStorage.setItem(STORAGE_KEY_VISITOR_ID, savedVId);
-        localStorage.setItem('conversation_id', `conv_${savedVId}`);
-      } catch {}
+      setVisitorId('');
+      setConversationId('');
+      setHasInChatAuth(false);
+      setMessages([]);
+      setConversations([]);
+      return;
     }
 
-    if (getStoredInChatAuth(savedVId)) {
-      setHasInChatAuth(true);
+    const isAuthed = getStoredInChatAuth(savedVId);
+    if (!isAuthed) {
+      // Clear any leftover unauthenticated anonymous ID so the visitor must explicitly log in/restore
+      setVisitorId('');
+      setConversationId('');
+      setHasInChatAuth(false);
+      setMessages([]);
+      setConversations([]);
+      return;
     }
+    setHasInChatAuth(true);
 
     const initAndFetchVisitorSession = async () => {
       try {
@@ -396,7 +403,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         if (savedVId !== visitorId) setVisitorId(savedVId);
         if (savedCId !== conversationId) setConversationId(savedCId);
 
-        setVisitorProfile((prev) => ({ ...prev, name: savedDisplayName }));
+        if (savedDisplayName) {
+          setVisitorProfile((prev) => ({ ...prev, name: savedDisplayName }));
+        }
 
         // Fetch remote visitor profile
         try {
@@ -2005,35 +2014,30 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
   // Visitor clears their chat screen
   const handleVisitorClearChat = () => {
     const oldVisitorId = visitorId;
-    const wasLoggedIn = isVisitorLoggedIn;
-    const uuid = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const freshVisitorId = `visitor_${uuid}`;
-    const freshConvId = `conv_${freshVisitorId}`;
-
-    // 4. Strict Session & Identity Isolation:
-    // Clearing sessions must completely flush the active chat state to prevent previous visitor messages from appearing
     setMessages([]);
     setConversations([]);
 
-    try {
-      if (oldVisitorId) {
-        localStorage.removeItem(`fesline_visitor_chat_${oldVisitorId}`);
-      }
-      localStorage.setItem('visitor_id', freshVisitorId);
-      localStorage.setItem('conversation_id', freshConvId);
-      localStorage.setItem(STORAGE_KEY_VISITOR_ID, freshVisitorId);
-      localStorage.setItem('fesline_current_conversation_id', freshConvId);
-      if (wasLoggedIn) {
-        localStorage.setItem(`fesline_inchat_auth_${freshVisitorId}`, '1');
-      }
-      sessionStorage.setItem(STORAGE_KEY_VISITOR_ID, freshVisitorId);
-      document.cookie = `fesline_visitor_id=${encodeURIComponent(freshVisitorId)}; path=/; max-age=31536000; SameSite=Lax`;
-    } catch {}
+    if (!isVisitorLoggedIn || !oldVisitorId) {
+      try {
+        localStorage.removeItem('visitor_id');
+        localStorage.removeItem('conversation_id');
+        localStorage.removeItem(STORAGE_KEY_VISITOR_ID);
+        localStorage.removeItem('fesline_current_conversation_id');
+        localStorage.removeItem('fesline_visitor_access_key');
+      } catch {}
+      setVisitorId('');
+      setConversationId('');
+      setHasInChatAuth(false);
+      setIsVisitorClearModalOpen(false);
+      setShowMailNotice('Chat screen cleared. Log in to start messaging.');
+      return;
+    }
 
-    setVisitorId(freshVisitorId);
-    setConversationId(freshConvId);
+    try {
+      localStorage.removeItem(`fesline_visitor_chat_${oldVisitorId}`);
+    } catch {}
     setIsVisitorClearModalOpen(false);
-    setShowMailNotice('Chat cleared on your screen. Started a fresh conversation.');
+    setShowMailNotice('Chat cleared on your screen. Your previous messages remain delivered to Festus.');
   };
 
   const handleOwnerLogout = () => {
@@ -2041,9 +2045,13 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     setShowMailNotice('Logged out of Owner Mode. Switched to public visitor view.');
   };
 
-  // Visitor updates their messaging profile (photo and name)
-  const handleSaveVisitorProfile = async (updated: VisitorMessagingProfile, accessKey: string) => {
-    const isSameLoggedInSession = isVisitorLoggedIn && accessKey === visitorId;
+  // Visitor updates their messaging profile or creates a brand-new email-backed account
+  const handleSaveVisitorProfile = async (
+    updated: VisitorMessagingProfile,
+    accessKey: string,
+    isNewAccount = false
+  ) => {
+    const isSameLoggedInSession = !isNewAccount && isVisitorLoggedIn && accessKey === visitorId;
     if (!isSameLoggedInSession) {
       setMessages([]);
     }
@@ -2053,6 +2061,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     setConversationId(targetConvId);
     setHasInChatAuth(true);
     setLoginTooltipVisible(false);
+    setIsLoginRequiredPopupOpen(false);
 
     // Overwrite localStorage with the visitor keys
     try {
@@ -2060,8 +2069,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       localStorage.setItem('conversation_id', targetConvId);
       localStorage.setItem(`fesline_inchat_auth_${accessKey}`, '1');
       localStorage.setItem('display_name', updated.name);
+      localStorage.setItem('visitor_email', updated.email || '');
       localStorage.setItem('avatar_url', updated.avatarUrl || '');
-      localStorage.setItem('role_subject', updated.roleOrCompany || 'Visitor Direct Chat');
+      localStorage.setItem('role_subject', updated.roleOrCompany || '');
       localStorage.setItem('visitor_profile', JSON.stringify(updated));
       localStorage.setItem(STORAGE_KEY_VISITOR_PROFILE, JSON.stringify(updated));
       localStorage.setItem('fesline_visitor_access_key', accessKey);
@@ -2073,11 +2083,11 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     } catch {}
 
     const updatedConvMetadata = {
-      defaultLabel: updated.name || 'Direct Message',
+      defaultLabel: updated.name || 'User',
       customName: updated.name || '',
       visitorName: updated.name || '',
       avatarUrl: updated.avatarUrl || '',
-      roleOrCompany: updated.roleOrCompany || 'Visitor Direct Chat',
+      roleOrCompany: updated.roleOrCompany || '',
       avatarColor: updated.avatarColor || 'bg-slate-700',
     };
 
@@ -2103,14 +2113,14 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       );
     }
 
-    // Create a new row in public.conversations for the Owner Panel
+    // Create/refresh row in public.conversations for the Owner Panel
     try {
       const ownerId = await getOrFetchOwnerId();
       await supabase.from('conversations').upsert({
         id: targetConvId,
         visitor_id: accessKey,
         owner_id: ownerId,
-        last_message: '',
+        last_message: isSameLoggedInSession ? (activeConversation?.lastMessage || '') : '',
         last_message_at: new Date().toISOString(),
         unread_count: 0,
       }, { onConflict: 'id' });
@@ -2118,41 +2128,44 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       console.warn('[Supabase Insert Conversation Notice]:', insertConvErr);
     }
 
-    // Save visitor profile to Supabase
+    // Save visitor profile to Supabase (includes optional email cleanly)
     try {
       await saveVisitorProfileToSupabase({
         visitor_id: accessKey,
         display_name: updated.name,
-        role_subject: updated.roleOrCompany,
+        role_subject: updated.roleOrCompany || 'Visitor Direct Chat',
         avatar_url: updated.avatarUrl || '',
         avatar_color: updated.avatarColor || 'bg-slate-700',
+        email: updated.email || undefined,
       });
     } catch (err) {
       console.error('[Supabase Save Visitor Profile Error]:', err);
     }
 
-    // Sync to backend
-    try {
-      await fetch('/api/chats/visitor-profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          visitorId: accessKey,
-          name: updated.name,
-          avatarUrl: updated.avatarUrl,
-          roleOrCompany: updated.roleOrCompany,
-        }),
-      });
-    } catch (err) {
-      console.error('Failed to sync visitor profile to backend:', err);
+    // Sync to backend on localhost
+    if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+      try {
+        await fetch('/api/chats/visitor-profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitorId: accessKey,
+            name: updated.name,
+            avatarUrl: updated.avatarUrl,
+            roleOrCompany: updated.roleOrCompany,
+          }),
+        });
+      } catch {}
     }
 
     try {
       broadcastSupabaseChatMessage({ event: 'visitor_profile_updated', visitorId: accessKey, profile: updated });
-    } catch (err) {
-      console.error('Supabase broadcast error:', err);
-    }
-    setShowMailNotice(`Profile updated! Saved Visitor ID: ${accessKey}.`);
+    } catch {}
+    setShowMailNotice(
+      isSameLoggedInSession
+        ? 'Profile updated!'
+        : `Account ready! Save your Login ID: ${accessKey}`
+    );
   };
 
   // Send voice note between owner and visitor
@@ -2258,24 +2271,16 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         setTimeout(() => setDbWriteError(null), 6000);
       }
     } else {
-      // 2. VISITOR SENDS VOICE NOTE
-      let currentVisitorId = visitorId || getStoredVisitorId();
-      if (!currentVisitorId) {
-        const uuid = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-        currentVisitorId = `visitor_${uuid}`;
-        setVisitorId(currentVisitorId);
+      // Require authenticated visitor session before sending voice note
+      if (!isVisitorLoggedIn || !visitorId) {
+        setIsLoginRequiredPopupOpen(true);
+        return;
       }
-      let currentConvId = conversationId || getStoredConversationId(currentVisitorId) || `conv_${currentVisitorId}`;
+      const currentVisitorId = visitorId;
+      const currentConvId = conversationId || `conv_${currentVisitorId}`;
       if (currentConvId !== conversationId) {
         setConversationId(currentConvId);
       }
-      try {
-        localStorage.setItem('visitor_id', currentVisitorId);
-        localStorage.setItem('conversation_id', currentConvId);
-        localStorage.setItem(STORAGE_KEY_VISITOR_ID, currentVisitorId);
-        localStorage.setItem('fesline_current_conversation_id', currentConvId);
-        localStorage.setItem('fesline_visitor_access_key', currentVisitorId);
-      } catch {}
 
       const nowIso = new Date().toISOString();
       const visitorMsg: ChatMessage = {
@@ -2359,12 +2364,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
             avatarColor: visitorProfile.avatarColor || 'bg-slate-700',
           },
         });
-        try {
-          broadcastSupabaseChatMessage({ conversationId: currentConvId, message: visitorMsg });
-        } catch (err) {
-          console.error('Supabase broadcast error:', err);
-        }
-
+        // Broadcast is already dispatched instantly inside saveMessageAndConversationToSupabase
         // Secondary background push to local dev server only when on localhost
         if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
           fetch('/api/chats/send', {
@@ -2395,6 +2395,10 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
   // Start physical microphone recording (Universal WAV format compatible with all iOS Safari and Android browsers)
   const startVoiceRecording = async () => {
+    if (!isOwner && !isVisitorLoggedIn) {
+      setIsLoginRequiredPopupOpen(true);
+      return;
+    }
     if (isRecording) return;
     try {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -2469,6 +2473,12 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     e.preventDefault();
     if (!inputMessage.trim() && attachedFiles.length === 0) return;
 
+    // Require visitor to log in / create an account before sending a message
+    if (!isOwner && !isVisitorLoggedIn) {
+      setIsLoginRequiredPopupOpen(true);
+      return;
+    }
+
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const currentText = inputMessage.trim();
     const currentAttachments = [...attachedFiles];
@@ -2499,8 +2509,6 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         created_at: nowIso,
       };
 
-      // 1. Live Message Appending & Chronological Interleaving:
-      // Combine previous and new messages, deduplicate, and strictly re-sort chronologically
       setMessages((prev) => {
         if (prev.some((m) => m.id === festusMsg.id)) return prev;
         const updated = [...prev, festusMsg];
@@ -2544,12 +2552,6 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
           },
         });
 
-        try {
-          broadcastSupabaseChatMessage({ conversationId: targetOwnerConvId, message: festusMsg });
-        } catch (err) {
-          console.error('Supabase broadcast error:', err);
-        }
-
         // Secondary background push to local dev server only when on localhost
         if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
           fetch('/api/chats/send', {
@@ -2574,26 +2576,11 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         setTimeout(() => setDbWriteError(null), 6000);
       }
     } else {
-      // 3. Unauthenticated Database Writes:
-      // Ensure every message sent by an anonymous/new visitor in any browser (e.g. "Manager")
-      // writes directly to Supabase with valid visitor_id, conversation_id, and sender_type: 'visitor'
-      let currentVisitorId = visitorId || getStoredVisitorId();
-      if (!currentVisitorId) {
-        const uuid = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-        currentVisitorId = `visitor_${uuid}`;
-        setVisitorId(currentVisitorId);
-      }
-      let currentConvId = conversationId || getStoredConversationId(currentVisitorId) || `conv_${currentVisitorId}`;
+      const currentVisitorId = visitorId;
+      const currentConvId = conversationId || `conv_${currentVisitorId}`;
       if (currentConvId !== conversationId) {
         setConversationId(currentConvId);
       }
-      try {
-        localStorage.setItem('visitor_id', currentVisitorId);
-        localStorage.setItem('conversation_id', currentConvId);
-        localStorage.setItem(STORAGE_KEY_VISITOR_ID, currentVisitorId);
-        localStorage.setItem('fesline_current_conversation_id', currentConvId);
-        localStorage.setItem('fesline_visitor_access_key', currentVisitorId);
-      } catch {}
 
       const nowIso = new Date().toISOString();
       const visitorMsg: ChatMessage = {
@@ -2686,12 +2673,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
           },
         });
 
-        try {
-          broadcastSupabaseChatMessage({ conversationId: currentConvId, message: visitorMsg });
-        } catch (err) {
-          console.error('Supabase broadcast error:', err);
-        }
-
+        // Broadcast is already dispatched instantly inside saveMessageAndConversationToSupabase
         // Secondary background push to local dev server only when on localhost
         if (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
           fetch('/api/chats/send', {
@@ -3267,35 +3249,38 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                     <Search className="w-3.5 h-3.5" />
                   </button>
 
-                  {/* Visitor Controls: InChat (hidden once user logs in), Restore, Copy Visitor ID & Clear Chat */}
+                  {/* Visitor Controls: Login (when signed out), Restore, Copy ID (only after login) & Clear */}
                   {!isOwner && (
                     <>
                       {!isVisitorLoggedIn && (
                         <button
                           type="button"
-                          onClick={() => setIsVisitorProfileModalOpen(true)}
+                          onClick={() => {
+                            setVisitorModalInitialTab('create');
+                            setIsVisitorProfileModalOpen(true);
+                          }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-bold transition-colors cursor-pointer border border-cyan-400/50 shadow-xs shrink-0"
-                          title="Configure visitor profile or restore session (InChat)"
+                          title="Create chat account or log in"
                         >
                           <User className="w-3 h-3 text-cyan-100 shrink-0" />
-                          <span>InChat</span>
+                          <span>Login</span>
                         </button>
                       )}
 
                       <button
                         type="button"
                         onClick={() => {
-                          setResumeError(null);
-                          setIsResumeModalOpen(true);
+                          setVisitorModalInitialTab('restore');
+                          setIsVisitorProfileModalOpen(true);
                         }}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800/90 hover:bg-slate-700 text-white text-[10px] font-bold transition-colors cursor-pointer border border-cyan-400/40 shadow-xs shrink-0"
-                        title="Restore Session / Recover History using Visitor ID"
+                        title="Restore session by Login ID or Email"
                       >
                         <History className="w-3 h-3 text-cyan-300 shrink-0" />
                         <span className="hidden xs:inline sm:inline">Restore</span>
                       </button>
 
-                      {visitorId && (
+                      {isVisitorLoggedIn && visitorId && (
                         <button
                           type="button"
                           onClick={() => {
@@ -3304,7 +3289,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                             setTimeout(() => setCopiedVisitorId(false), 2000);
                           }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-cyan-700 hover:bg-cyan-600 text-white text-[10px] font-semibold transition-colors cursor-pointer border border-cyan-500 shadow-xs max-w-[96px] sm:max-w-[120px] truncate shrink-0"
-                          title="Copy your persistent Visitor ID to restore this chat on another device"
+                          title="Copy your Login ID to restore this chat on another device"
                         >
                           <Copy className="w-3 h-3 text-cyan-200 shrink-0" />
                           <span className="truncate">{copiedVisitorId ? 'Copied!' : `ID: ${visitorId}`}</span>
@@ -3323,7 +3308,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                     </>
                   )}
 
-                  {/* Owner Controls: Star Important, Rename, Return to Overview */}
+                  {/* Owner Controls: Star Important, Rename, Mail & Delete (hidden on visitor interface) */}
                   {isOwner && isOwnerChatSelected && activeConversation.id !== 'inbox-empty' && (
                     <>
                       <button
@@ -3349,29 +3334,31 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                     </>
                   )}
 
-                  {/* Direct Mail Alert Button */}
-                  <a
-                    href={`mailto:${profileEmail}?subject=Direct%20Portfolio%20Inquiry`}
-                    className="p-1 hover:bg-white/15 rounded-md text-white transition-colors cursor-pointer shrink-0"
-                    title={`Email ${profileEmail}`}
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                  </a>
+                  {/* Direct Mail Alert Button (Owner Only — removed from visitor chat interface) */}
+                  {isOwner && (
+                    <a
+                      href={`mailto:${profileEmail}?subject=Direct%20Portfolio%20Inquiry`}
+                      className="p-1 hover:bg-white/15 rounded-md text-white transition-colors cursor-pointer shrink-0"
+                      title={`Email ${profileEmail}`}
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                    </a>
+                  )}
 
-                  {/* Delete Inquiry Action Button */}
-                  {(!isOwner || (isOwnerChatSelected && activeConversation.id !== 'inbox-empty')) && (
+                  {/* Delete Inquiry Action Button (Owner Only — removed from visitor chat interface) */}
+                  {isOwner && isOwnerChatSelected && activeConversation.id !== 'inbox-empty' && (
                     <button
                       type="button"
-                      disabled={isOwner && (conversations.length === 0 || activeConversation.id === 'inbox-empty')}
+                      disabled={conversations.length === 0 || activeConversation.id === 'inbox-empty'}
                       onClick={(e) => {
-                        if (isOwner && (conversations.length === 0 || activeConversation.id === 'inbox-empty')) {
+                        if (conversations.length === 0 || activeConversation.id === 'inbox-empty') {
                           setShowMailNotice('No active inquiries in inbox to delete.');
                           return;
                         }
                         handlePromptDelete(activeConversation, e);
                       }}
                       className={`p-1 rounded-md transition-colors inline-flex items-center gap-1 cursor-pointer shrink-0 ${
-                        isOwner && (conversations.length === 0 || activeConversation.id === 'inbox-empty')
+                        conversations.length === 0 || activeConversation.id === 'inbox-empty'
                           ? 'opacity-40 cursor-not-allowed hover:bg-transparent text-slate-400'
                           : 'hover:bg-red-500/25 text-red-200 hover:text-white'
                       }`}
@@ -3426,10 +3413,10 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                 <div className="bg-[#e4ebf3] border-b border-[#b8c6d4] px-3 sm:px-4 py-1.5 flex items-center justify-between text-xs text-slate-700 shrink-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="relative w-6 h-6 rounded-full overflow-hidden bg-slate-300 border border-slate-400 shrink-0 flex items-center justify-center font-bold text-[10px] text-white shadow-2xs">
-                      <div className={`w-full h-full ${visitorProfile.avatarColor || 'bg-slate-700'} flex items-center justify-center`}>
-                        {(visitorProfile.name || 'V').charAt(0).toUpperCase()}
+                      <div className={`w-full h-full ${isVisitorLoggedIn ? (visitorProfile.avatarColor || 'bg-slate-700') : 'bg-slate-500'} flex items-center justify-center`}>
+                        {isVisitorLoggedIn ? (visitorProfile.name || 'U').charAt(0).toUpperCase() : 'U'}
                       </div>
-                      {visitorProfile.avatarUrl && (
+                      {isVisitorLoggedIn && visitorProfile.avatarUrl && (
                         <img
                           src={visitorProfile.avatarUrl}
                           alt={visitorProfile.name}
@@ -3441,20 +3428,22 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                       )}
                     </div>
                     <div className="truncate text-[11px]">
-                      <span className="text-slate-500 font-medium">Messaging as: </span>
-                      <span className="font-bold text-slate-900">{visitorProfile.name || 'Visitor'}</span>
-                      {visitorProfile.roleOrCompany && (
-                        <span className="text-slate-500 ml-1">· {visitorProfile.roleOrCompany}</span>
-                      )}
+                      <span className="text-slate-500 font-medium">User: </span>
+                      <span className="font-bold text-slate-900">
+                        {isVisitorLoggedIn ? (visitorProfile.name || 'User') : 'Guest'}
+                      </span>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setIsVisitorProfileModalOpen(true)}
+                    onClick={() => {
+                      setVisitorModalInitialTab('create');
+                      setIsVisitorProfileModalOpen(true);
+                    }}
                     className="text-[11px] text-[#243346] hover:text-black font-bold hover:underline flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <Edit2 className="w-3 h-3" />
-                    <span>Edit Name &amp; Photo</span>
+                    <span>Edit</span>
                   </button>
                 </div>
               )}
@@ -4003,7 +3992,13 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                         />
                         <button
                           type="button"
-                          onClick={() => fileInputRef.current?.click()}
+                          onClick={() => {
+                            if (!isOwner && !isVisitorLoggedIn) {
+                              setIsLoginRequiredPopupOpen(true);
+                              return;
+                            }
+                            fileInputRef.current?.click();
+                          }}
                           className="p-2 rounded-full hover:bg-slate-200 text-[#243346] transition-colors cursor-pointer shrink-0"
                           title="Attach documents, CAD files or images"
                         >
@@ -4211,7 +4206,61 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         )}
 
         {/* ======================================================== */}
-        {/* VISITOR MESSAGING PROFILE MODAL (PICTURE & NAME EDIT)    */}
+        {/* LOGIN REQUIRED POPUP (UNAUTHENTICATED VISITOR SENDS)     */}
+        {/* ======================================================== */}
+        {isLoginRequiredPopupOpen && !isOwner && !isVisitorLoggedIn && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs animate-fade-in font-sans">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-300 max-w-sm w-full p-5 relative">
+              <button
+                type="button"
+                onClick={() => setIsLoginRequiredPopupOpen(false)}
+                className="absolute right-4 top-4 p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <div className="flex items-center gap-2.5 mb-3">
+                <div className="w-9 h-9 rounded-full bg-cyan-50 text-cyan-800 flex items-center justify-center shrink-0">
+                  <User className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-950">Please Log In First</h3>
+                  <p className="text-[11px] text-slate-500">Create a chat account or restore yours</p>
+                </div>
+              </div>
+              <p className="text-xs text-slate-600 mb-4 leading-relaxed">
+                To send a message, voice note, or file, please log in first. You will receive a personal Login ID linked to your email so your chat stays saved and recoverable anytime.
+              </p>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLoginRequiredPopupOpen(false);
+                    setVisitorModalInitialTab('restore');
+                    setIsVisitorProfileModalOpen(true);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer font-semibold text-xs"
+                >
+                  Restore Account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsLoginRequiredPopupOpen(false);
+                    setVisitorModalInitialTab('create');
+                    setIsVisitorProfileModalOpen(true);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#243346] hover:bg-[#1a2533] text-white font-bold cursor-pointer text-xs"
+                >
+                  Create Account
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* VISITOR MESSAGING PROFILE / LOGIN MODAL                  */}
         {/* ======================================================== */}
         <VisitorProfileModal
           isOpen={isVisitorProfileModalOpen}
@@ -4220,8 +4269,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
           onSave={handleSaveVisitorProfile}
           onRestoreSession={handleRestoreSessionById}
           visitorId={visitorId}
-          isMandatory={!isOwner && !visitorId}
+          isMandatory={false}
           isLoggedIn={isVisitorLoggedIn}
+          initialTab={visitorModalInitialTab}
         />
 
         {/* ======================================================== */}

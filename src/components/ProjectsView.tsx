@@ -198,6 +198,7 @@ interface SharpAssetCardProps {
   variant: 'cad' | 'pdf';
   onOpenReader: (doc: ReadableHubDocument) => void;
   onOpenLightbox: (src: string, title: string, downloadUrl: string) => void;
+  disableInteractive?: boolean;
 }
 
 const SharpAssetCard: React.FC<SharpAssetCardProps> = ({
@@ -206,6 +207,7 @@ const SharpAssetCard: React.FC<SharpAssetCardProps> = ({
   variant,
   onOpenReader,
   onOpenLightbox,
+  disableInteractive = false,
 }) => {
   const isImg = isImageMedia(item);
   const isPdf = isPdfMedia(item);
@@ -280,14 +282,16 @@ const SharpAssetCard: React.FC<SharpAssetCardProps> = ({
     }
   };
 
+  const canInteract = !disableInteractive && Boolean(activePreview || isPdf);
+
   return (
     <div className="rounded-xl bg-white border border-[#b8c6d4] overflow-hidden shadow-2xs flex flex-col">
       <div
-        onClick={activePreview || isPdf ? handleInspect : undefined}
+        onClick={canInteract ? handleInspect : undefined}
         className={`relative w-full ${
           !activePreview ? 'aspect-[4/3] bg-slate-50' : 'bg-white'
         } border-b border-slate-200 flex items-center justify-center overflow-hidden ${
-          activePreview || isPdf ? 'cursor-pointer group' : ''
+          canInteract ? 'cursor-pointer group' : ''
         }`}
       >
         {activePreview ? (
@@ -298,12 +302,16 @@ const SharpAssetCard: React.FC<SharpAssetCardProps> = ({
               loading="lazy"
               decoding="async"
               referrerPolicy="no-referrer"
-              className="w-full h-auto max-h-[460px] object-contain bg-white block transition-transform duration-200 group-hover:scale-[1.01]"
+              className={`w-full h-auto max-h-[460px] object-contain bg-white block ${
+                canInteract ? 'transition-transform duration-200 group-hover:scale-[1.01]' : ''
+              }`}
             />
-            <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-950/80 text-white text-[10.5px] font-semibold">
-              <Maximize2 className="w-3 h-3" />
-              <span>{isPdf ? 'Read' : 'Inspect'}</span>
-            </span>
+            {canInteract && (
+              <span className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-950/80 text-white text-[10.5px] font-semibold">
+                <Maximize2 className="w-3 h-3" />
+                <span>{isPdf ? 'Read' : 'Inspect'}</span>
+              </span>
+            )}
           </>
         ) : rendering ? (
           <div className="flex flex-col items-center gap-1.5 text-slate-500 text-[11px]">
@@ -343,7 +351,7 @@ const SharpAssetCard: React.FC<SharpAssetCardProps> = ({
               {cleanTitle}
             </p>
           </div>
-          {(activePreview || isPdf) && (
+          {canInteract && (
             <button
               type="button"
               onClick={handleInspect}
@@ -923,6 +931,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     item={pdf}
                     index={idx}
                     variant="pdf"
+                    disableInteractive={true}
                     onOpenReader={(d) => setReaderDoc(d)}
                     onOpenLightbox={(src, title, downloadUrl) =>
                       setLightbox({ src, title, downloadUrl })
@@ -1253,10 +1262,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       download
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-cyan-800 hover:bg-cyan-900 text-white text-[11px] font-semibold"
+                      aria-label="Download"
+                      title="Download"
+                      className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-cyan-800 hover:bg-cyan-900 text-white transition-colors"
                     >
-                      <Download className="w-3 h-3" />
-                      <span>Download</span>
+                      <Download className="w-4 h-4" />
                     </a>
                   )}
                   <button

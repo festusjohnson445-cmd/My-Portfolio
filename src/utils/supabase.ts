@@ -1697,6 +1697,96 @@ export async function uploadVisitorAvatarToSupabaseBucket(
   return { publicUrl, storagePath };
 }
 
+const VISITOR_EMAIL_REGISTRY_KEY = 'fesline_visitor_email_registry';
+
+export interface VisitorEmailAccountRecord {
+  visitor_id: string;
+  display_name: string;
+  role_subject?: string;
+  avatar_url?: string;
+  avatar_color?: string;
+  email: string;
+  created_at?: string;
+}
+
+export function normalizeVisitorEmail(email?: string): string {
+  return (email || '').trim().toLowerCase();
+}
+
+function readLocalEmailRegistry(): VisitorEmailAccountRecord[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(VISITOR_EMAIL_REGISTRY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function registerVisitorEmailAccountLocally(record: VisitorEmailAccountRecord): void {
+  if (typeof localStorage === 'undefined' || !record.visitor_id) return;
+  const emailNorm = normalizeVisitorEmail(record.email);
+  if (!emailNorm) return;
+  try {
+    const existing = readLocalEmailRegistry().filter((r) => r.visitor_id !== record.visitor_id);
+    existing.unshift({
+      ...record,
+      email: emailNorm,
+      created_at: record.created_at || new Date().toISOString(),
+    });
+    localStorage.setItem(VISITOR_EMAIL_REGISTRY_KEY, JSON.stringify(existing.slice(0, 60)));
+  } catch {}
+}
+
+/**
+ * Look up all visitor chat accounts associated with an email address.
+ * Queries Supabase visitor_profiles safely and merges with local registry (max 3 accounts enforced on signup).
+ */
+export async function lookupVisitorAccountsByEmail(email: string): Promise<VisitorEmailAccountRecord[]> {
+  const emailNorm = normalizeVisitorEmail(email);
+  if (!emailNorm) return [];
+
+  const map = new Map<string, VisitorEmailAccountRecord>();
+
+  // 1. Seed from local registry for instant offline/schema-agnostic resilience
+  for (const r of readLocalEmailRegistry()) {
+    if (normalizeVisitorEmail(r.email) === emailNorm && r.visitor_id) {
+      map.set(r.visitor_id, r);
+    }
+  }
+
+  // 2. Query Supabase visitor_profiles by email (gracefully ignore if email column does not exist remotely)
+  try {
+    const { data, error } = await supabase
+      .from('visitor_profiles')
+      .select('*')
+      .eq('email', emailNorm)
+      .limit(10);
+
+    if (!error && Array.isArray(data)) {
+      for (const row of data) {
+        if (row?.visitor_id) {
+          const rec: VisitorEmailAccountRecord = {
+            visitor_id: String(row.visitor_id),
+            display_name: String(row.display_name || row.name || 'Visitor'),
+            role_subject: String(row.role_subject || 'Visitor Direct Chat'),
+            avatar_url: String(row.avatar_url || ''),
+            avatar_color: String(row.avatar_color || 'bg-slate-700'),
+            email: emailNorm,
+            created_at: row.updated_at || row.created_at || undefined,
+          };
+          map.set(rec.visitor_id, rec);
+          registerVisitorEmailAccountLocally(rec);
+        }
+      }
+    }
+  } catch {}
+
+  return Array.from(map.values());
+}
+
 /**
  * Save or update visitor profile in "visitor_profiles" table in Supabase
  */
@@ -1706,8 +1796,20 @@ export async function saveVisitorProfileToSupabase(profile: {
   role_subject?: string;
   avatar_url?: string;
   avatar_color?: string;
+  email?: string;
 }): Promise<boolean> {
   if (!profile || !profile.visitor_id) return false;
+  const emailNorm = normalizeVisitorEmail(profile.email);
+  if (emailNorm) {
+    registerVisitorEmailAccountLocally({
+      visitor_id: profile.visitor_id,
+      display_name: profile.display_name || 'Visitor',
+      role_subject: profile.role_subject || 'Visitor Direct Chat',
+      avatar_url: profile.avatar_url || '',
+      avatar_color: profile.avatar_color || 'bg-slate-700',
+      email: emailNorm,
+    });
+  }
   try {
     const payload: Record<string, any> = {
       visitor_id: profile.visitor_id,
@@ -1717,11 +1819,14 @@ export async function saveVisitorProfileToSupabase(profile: {
       avatar_color: profile.avatar_color || 'bg-slate-700',
       updated_at: new Date().toISOString(),
     };
+    if (emailNorm) {
+      payload.email = emailNorm;
+    }
 
-    const { error } = await supabase.from('visitor_profiles').upsert(payload, { onConflict: 'visitor_id' });
-    if (error) {
-      console.error('[Supabase Visitor Profile Upsert Error]:', error);
-      await resilientSupabaseUpsert('visitor_profiles', payload, 'visitor_id');
+    const res = await resilientSupabaseUpsert('visitor_profiles', payload, 'visitor_id');
+    if (res?.error) {
+      console.warn('[Supabase Visitor Profile Upsert Notice]:', res.error);
+      return false;
     }
     return true;
   } catch (err) {
@@ -1738,7 +1843,7 @@ export async function fetchVisitorProfileFromSupabase(visitorId: string): Promis
   try {
     const { data, error } = await supabase
       .from('visitor_profiles')
-      .select('visitor_id, display_name, role_subject, avatar_url, avatar_color')
+      .select('*')
       .eq('visitor_id', visitorId)
       .limit(1)
       .maybeSingle();
@@ -1754,6 +1859,7 @@ export async function fetchVisitorProfileFromSupabase(visitorId: string): Promis
       roleOrCompany: data.role_subject || 'Visitor Direct Chat',
       avatarUrl: data.avatar_url || '',
       avatarColor: data.avatar_color || 'bg-slate-700',
+      email: data.email || '',
     };
   } catch (err) {
     console.error('[Supabase Fetch Visitor Profile Exception]:', err);
@@ -1977,11 +2083,31 @@ export async function saveMessageAndConversationToSupabase(params: {
       basePayload.voice_note = message.voiceNote;
     }
 
-    // 1. Primary Message Insert Task (resilient against optional voice_note / status schema differences)
-    const messageInsertPromise = (async () => {
+    // 0. Broadcast immediately for near-instant real-time delivery to owner/visitor
+    try {
+      broadcastSupabaseChatMessage({
+        conversationId: targetConvId,
+        message: {
+          ...message,
+          id: safeMessageId,
+          sender_id: isOwnerSender ? ownerId : vId,
+          receiver_id: isOwnerSender ? vId : ownerId,
+          conversation_id: targetConvId,
+          status: message.status || 'unseen',
+          voiceNote: message.voiceNote,
+          voice_note: message.voiceNote,
+          created_at: nowIso,
+        },
+      });
+    } catch {}
+
+    // 1. Primary Message Upsert Task (idempotent on id & resilient against optional schema differences)
+    const messageUpsertPromise = (async () => {
       let currentMsgPayload = { ...basePayload };
       for (let attempt = 0; attempt < 4; attempt++) {
-        const { error: msgError } = await retryDbCall(() => supabase.from('messages').insert(currentMsgPayload));
+        const { error: msgError } = await retryDbCall(() =>
+          supabase.from('messages').upsert(currentMsgPayload, { onConflict: 'id' })
+        );
         if (!msgError) return;
         const missingCol = extractMissingColumnFromError(msgError.message);
         if (missingCol && Object.prototype.hasOwnProperty.call(currentMsgPayload, missingCol)) {
@@ -2055,28 +2181,14 @@ export async function saveMessageAndConversationToSupabase(params: {
       );
     }
 
-    // Ensure profile + conversation exist reliably in Supabase before returning
-    await Promise.all([messageInsertPromise, ...metaPromises]);
+    // Persist message immediately, update metadata concurrently without delaying broadcast
+    await Promise.all([messageUpsertPromise, ...metaPromises]);
   } catch (err: any) {
     console.warn('[saveMessageAndConversationToSupabase notice]:', err?.message || err);
   }
 
-  // Broadcast across live channels & refresh local unread counter
+  // Secondary post-persist refresh event
   try {
-    broadcastSupabaseChatMessage({
-      conversationId: targetConvId,
-      message: {
-        ...message,
-        id: safeMessageId,
-        sender_id: isOwnerSender ? ownerId : vId,
-        receiver_id: isOwnerSender ? vId : ownerId,
-        conversation_id: targetConvId,
-        status: message.status || 'unseen',
-        voiceNote: message.voiceNote,
-        voice_note: message.voiceNote,
-        created_at: nowIso,
-      },
-    });
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('fesline_unread_count_changed'));
     }

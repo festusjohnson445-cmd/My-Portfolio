@@ -1289,251 +1289,370 @@ export const ArticleFormPanel: React.FC<ArticleFormPanelProps> = ({
             <span>Add Dataset</span>
           </button>
         </div>
-        {chartData.map((ch, cIdx) => (
-          <div key={cIdx} className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2 min-w-0">
-            <div className="flex flex-wrap sm:flex-nowrap gap-2 min-w-0 items-center">
-              <input
-                type="text"
-                placeholder="Dataset / Chart title"
-                value={ch.title}
-                onChange={(e) =>
-                  setChartData((prev) => prev.map((x, i) => (i === cIdx ? { ...x, title: e.target.value } : x)))
-                }
-                className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-300"
-              />
-              <select
-                value={ch.chartType || 'bar'}
-                onChange={(e) =>
-                  setChartData((prev) =>
-                    prev.map((x, i) =>
-                      i === cIdx ? { ...x, chartType: e.target.value as ArticleChartVisualType } : x
+        {chartData.map((ch, cIdx) => {
+          const chartType: ArticleChartVisualType = ch.chartType || 'bar';
+          const chartMeta: Record<
+            ArticleChartVisualType,
+            {
+              label: string;
+              hint: string;
+              defaultXHeading: string;
+              defaultYHeading: string;
+              rowLabelPlaceholder: string;
+              valuePlaceholder: string;
+              showXCoord: boolean;
+              xPlaceholder: string;
+              xTitle: string;
+              addRowLabel: string;
+              titlePlaceholder: string;
+            }
+          > = {
+            bar: {
+              label: 'Bar Chart',
+              hint: 'Enter category labels and numeric values to plot vertical comparison bars.',
+              defaultXHeading: 'Category',
+              defaultYHeading: 'Value',
+              rowLabelPlaceholder: 'Category label (e.g. Steel 316)',
+              valuePlaceholder: '+/- Value',
+              showXCoord: false,
+              xPlaceholder: 'X',
+              xTitle: '',
+              addRowLabel: '+ Add Bar Category',
+              titlePlaceholder: 'Bar Chart Title',
+            },
+            histogram: {
+              label: 'Histogram',
+              hint: 'Enter continuous bins/intervals (e.g. 0–10, 10–20) and their frequency or count.',
+              defaultXHeading: 'Bin / Interval',
+              defaultYHeading: 'Frequency',
+              rowLabelPlaceholder: 'Bin range (e.g. 10–20)',
+              valuePlaceholder: 'Frequency',
+              showXCoord: false,
+              xPlaceholder: 'Midpoint',
+              xTitle: '',
+              addRowLabel: '+ Add Histogram Bin',
+              titlePlaceholder: 'Histogram Title',
+            },
+            scatter: {
+              label: 'Scatter Diagram',
+              hint: 'Enter point labels with numeric X and Y coordinate pairs to plot a scatter diagram.',
+              defaultXHeading: 'X Axis',
+              defaultYHeading: 'Y Axis',
+              rowLabelPlaceholder: 'Point label (e.g. Sample A)',
+              valuePlaceholder: 'Y value',
+              showXCoord: true,
+              xPlaceholder: 'X value',
+              xTitle: 'Numeric X coordinate for scatter diagram',
+              addRowLabel: '+ Add Scatter Point',
+              titlePlaceholder: 'Scatter Diagram Title',
+            },
+            pie: {
+              label: 'Pie Chart',
+              hint: 'Enter slice labels and positive shares/amounts to display percentage proportions.',
+              defaultXHeading: 'Slice Label',
+              defaultYHeading: 'Share / Amount',
+              rowLabelPlaceholder: 'Slice label (e.g. Material Cost)',
+              valuePlaceholder: 'Share / Value',
+              showXCoord: false,
+              xPlaceholder: 'X',
+              xTitle: '',
+              addRowLabel: '+ Add Pie Slice',
+              titlePlaceholder: 'Pie Chart Title',
+            },
+            line: {
+              label: 'Graphic Rep. (Curve)',
+              hint: 'Enter ordered series labels with optional numeric X spacing and Y values to plot a curve.',
+              defaultXHeading: 'X Series',
+              defaultYHeading: 'Y Response',
+              rowLabelPlaceholder: 'Step label (e.g. 0 s, t1)',
+              valuePlaceholder: 'Y value',
+              showXCoord: true,
+              xPlaceholder: 'X (opt)',
+              xTitle: 'Optional numeric X spacing along curve',
+              addRowLabel: '+ Add Curve Point',
+              titlePlaceholder: 'Graphic Rep. Curve Title',
+            },
+          };
+          const meta = chartMeta[chartType];
+
+          return (
+            <div key={cIdx} className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2 min-w-0">
+              <div className="flex flex-wrap sm:flex-nowrap gap-2 min-w-0 items-center">
+                <select
+                  value={chartType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as ArticleChartVisualType;
+                    const nextMeta = chartMeta[nextType];
+                    setChartData((prev) =>
+                      prev.map((x, i) =>
+                        i === cIdx
+                          ? {
+                              ...x,
+                              chartType: nextType,
+                              xHeading: nextMeta.defaultXHeading,
+                              yHeading: nextMeta.defaultYHeading,
+                            }
+                          : x
+                      )
+                    );
+                  }}
+                  className="w-full sm:w-44 min-w-0 px-2 py-1.5 rounded border border-cyan-800/40 bg-cyan-50/70 text-cyan-950 font-semibold cursor-pointer"
+                  title="Select the single visualization type to display"
+                  aria-label="Select visualization type"
+                >
+                  <option value="bar">Bar Chart</option>
+                  <option value="histogram">Histogram</option>
+                  <option value="scatter">Scatter Diagram</option>
+                  <option value="pie">Pie Chart</option>
+                  <option value="line">Graphic Rep. (Curve)</option>
+                </select>
+                <input
+                  type="text"
+                  placeholder={meta.titlePlaceholder}
+                  value={ch.title}
+                  onChange={(e) =>
+                    setChartData((prev) => prev.map((x, i) => (i === cIdx ? { ...x, title: e.target.value } : x)))
+                  }
+                  className="flex-1 min-w-0 px-2 py-1.5 rounded border border-slate-300"
+                />
+                <input
+                  type="text"
+                  placeholder="Unit (e.g. MPa)"
+                  value={ch.unit || ''}
+                  onChange={(e) =>
+                    setChartData((prev) => prev.map((x, i) => (i === cIdx ? { ...x, unit: e.target.value } : x)))
+                  }
+                  className="w-full sm:w-28 min-w-0 px-2 py-1.5 rounded border border-slate-300"
+                />
+                <button
+                  type="button"
+                  onClick={() => setChartData((prev) => prev.filter((_, i) => i !== cIdx))}
+                  className="text-rose-600 p-1 cursor-pointer shrink-0"
+                  title="Remove visualization"
+                  aria-label="Remove visualization"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <p className="text-[10.5px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5">
+                <strong className="text-cyan-950">{meta.label}:</strong> {meta.hint}
+              </p>
+
+              {/* Axis / Table Column Headings */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  placeholder={`Column 1 heading (${meta.defaultXHeading})`}
+                  value={ch.xHeading || ''}
+                  onChange={(e) =>
+                    setChartData((prev) =>
+                      prev.map((x, i) => (i === cIdx ? { ...x, xHeading: e.target.value } : x))
                     )
-                  )
-                }
-                className="w-full sm:w-36 min-w-0 px-2 py-1 rounded border border-slate-300 bg-slate-50 font-medium cursor-pointer"
-                title="Default visualization category"
-              >
-                <option value="bar">Bar Chart</option>
-                <option value="histogram">Histogram</option>
-                <option value="scatter">Scatter Diagram</option>
-                <option value="pie">Pie Chart</option>
-                <option value="line">Graphic Rep. (Curve)</option>
-              </select>
-              <input
-                type="text"
-                placeholder="Unit (e.g. MPa)"
-                value={ch.unit || ''}
-                onChange={(e) =>
-                  setChartData((prev) => prev.map((x, i) => (i === cIdx ? { ...x, unit: e.target.value } : x)))
-                }
-                className="w-full sm:w-24 min-w-0 px-2 py-1 rounded border border-slate-300"
-              />
-              <button
-                type="button"
-                onClick={() => setChartData((prev) => prev.filter((_, i) => i !== cIdx))}
-                className="text-rose-600 p-1 cursor-pointer shrink-0"
-                title="Remove dataset"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
+                  }
+                  className="min-w-0 px-2 py-1 rounded border border-slate-200 bg-slate-50 text-[11px]"
+                />
+                <input
+                  type="text"
+                  placeholder={`Column 2 heading (${meta.defaultYHeading})`}
+                  value={ch.yHeading || ''}
+                  onChange={(e) =>
+                    setChartData((prev) =>
+                      prev.map((x, i) => (i === cIdx ? { ...x, yHeading: e.target.value } : x))
+                    )
+                  }
+                  className="min-w-0 px-2 py-1 rounded border border-slate-200 bg-slate-50 text-[11px]"
+                />
+              </div>
 
-            {/* Table Column Headings */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <input
-                type="text"
-                placeholder="Column 1 heading (e.g. Parameter)"
-                value={ch.xHeading || ''}
-                onChange={(e) =>
-                  setChartData((prev) =>
-                    prev.map((x, i) => (i === cIdx ? { ...x, xHeading: e.target.value } : x))
-                  )
-                }
-                className="min-w-0 px-2 py-1 rounded border border-slate-200 bg-slate-50 text-[11px]"
-              />
-              <input
-                type="text"
-                placeholder="Column 2 heading (e.g. Value / Delta)"
-                value={ch.yHeading || ''}
-                onChange={(e) =>
-                  setChartData((prev) =>
-                    prev.map((x, i) => (i === cIdx ? { ...x, yHeading: e.target.value } : x))
-                  )
-                }
-                className="min-w-0 px-2 py-1 rounded border border-slate-200 bg-slate-50 text-[11px]"
-              />
-            </div>
+              <div className="space-y-1.5">
+                {ch.items.map((pt, pIdx) => {
+                  const valKey = `${cIdx}:${pIdx}:v`;
+                  const xKey = `${cIdx}:${pIdx}:x`;
+                  const valDisplay =
+                    valKey in signedNumDrafts ? signedNumDrafts[valKey] : String(pt.value ?? 0);
+                  const xDisplay =
+                    xKey in signedNumDrafts
+                      ? signedNumDrafts[xKey]
+                      : typeof pt.xValue === 'number'
+                      ? String(pt.xValue)
+                      : '';
 
-            <div className="space-y-1.5">
-              {ch.items.map((pt, pIdx) => {
-                const valKey = `${cIdx}:${pIdx}:v`;
-                const xKey = `${cIdx}:${pIdx}:x`;
-                const valDisplay =
-                  valKey in signedNumDrafts ? signedNumDrafts[valKey] : String(pt.value ?? 0);
-                const xDisplay =
-                  xKey in signedNumDrafts
-                    ? signedNumDrafts[xKey]
-                    : typeof pt.xValue === 'number'
-                    ? String(pt.xValue)
-                    : '';
-
-                return (
-                  <div key={pIdx} className="flex flex-wrap sm:flex-nowrap gap-1.5 items-center min-w-0">
-                    <span className="w-5 text-center font-mono text-[10.5px] text-slate-400 shrink-0 tabular-nums">
-                      {pIdx + 1}.
-                    </span>
-                    <input
-                      type="text"
-                      placeholder="Row label"
-                      value={pt.label}
-                      onChange={(e) =>
-                        setChartData((prev) =>
-                          prev.map((x, i) =>
-                            i === cIdx
-                              ? {
-                                  ...x,
-                                  items: x.items.map((it, j) =>
-                                    j === pIdx ? { ...it, label: e.target.value } : it
-                                  ),
-                                }
-                              : x
-                          )
-                        )
-                      }
-                      className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-300"
-                    />
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="X (opt)"
-                      title="Optional numeric X coordinate for scatter/curve"
-                      value={xDisplay}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw !== '' && !/^[-+]?\d*\.?\d*$/.test(raw)) return;
-                        setSignedNumDrafts((prev) => ({ ...prev, [xKey]: raw }));
-                        if (raw === '') {
+                  return (
+                    <div key={pIdx} className="flex flex-wrap sm:flex-nowrap gap-1.5 items-center min-w-0">
+                      <span className="w-5 text-center font-mono text-[10.5px] text-slate-400 shrink-0 tabular-nums">
+                        {pIdx + 1}.
+                      </span>
+                      <input
+                        type="text"
+                        placeholder={meta.rowLabelPlaceholder}
+                        value={pt.label}
+                        onChange={(e) =>
                           setChartData((prev) =>
                             prev.map((x, i) =>
                               i === cIdx
                                 ? {
                                     ...x,
                                     items: x.items.map((it, j) =>
-                                      j === pIdx ? { ...it, xValue: undefined } : it
+                                      j === pIdx ? { ...it, label: e.target.value } : it
                                     ),
                                   }
                                 : x
                             )
-                          );
-                        } else if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) {
-                          const parsed = Number(raw);
-                          if (Number.isFinite(parsed)) {
-                            setChartData((prev) =>
-                              prev.map((x, i) =>
-                                i === cIdx
-                                  ? {
-                                      ...x,
-                                      items: x.items.map((it, j) =>
-                                        j === pIdx ? { ...it, xValue: parsed } : it
-                                      ),
-                                    }
-                                  : x
-                              )
-                            );
-                          }
+                          )
                         }
-                      }}
-                      onBlur={() => {
-                        setSignedNumDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[xKey];
-                          return next;
-                        });
-                      }}
-                      className="w-16 min-w-0 px-2 py-1 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] tabular-nums"
-                    />
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="+/- Value"
-                      title="Accepts positive (+) and negative (-) values"
-                      value={valDisplay}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        if (raw !== '' && !/^[-+]?\d*\.?\d*$/.test(raw)) return;
-                        setSignedNumDrafts((prev) => ({ ...prev, [valKey]: raw }));
-                        if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) {
-                          const parsed = Number(raw);
-                          if (Number.isFinite(parsed)) {
+                        className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-300"
+                      />
+                      {meta.showXCoord && (
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder={meta.xPlaceholder}
+                          title={meta.xTitle}
+                          value={xDisplay}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw !== '' && !/^[-+]?\d*\.?\d*$/.test(raw)) return;
+                            setSignedNumDrafts((prev) => ({ ...prev, [xKey]: raw }));
+                            if (raw === '') {
+                              setChartData((prev) =>
+                                prev.map((x, i) =>
+                                  i === cIdx
+                                    ? {
+                                        ...x,
+                                        items: x.items.map((it, j) =>
+                                          j === pIdx ? { ...it, xValue: undefined } : it
+                                        ),
+                                      }
+                                    : x
+                                )
+                              );
+                            } else if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) {
+                              const parsed = Number(raw);
+                              if (Number.isFinite(parsed)) {
+                                setChartData((prev) =>
+                                  prev.map((x, i) =>
+                                    i === cIdx
+                                      ? {
+                                          ...x,
+                                          items: x.items.map((it, j) =>
+                                            j === pIdx ? { ...it, xValue: parsed } : it
+                                          ),
+                                        }
+                                      : x
+                                  )
+                                );
+                              }
+                            }
+                          }}
+                          onBlur={() => {
+                            setSignedNumDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next[xKey];
+                              return next;
+                            });
+                          }}
+                          className="w-20 min-w-0 px-2 py-1 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] tabular-nums"
+                        />
+                      )}
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder={meta.valuePlaceholder}
+                        title={
+                          chartType === 'pie'
+                            ? 'Positive share or amount'
+                            : chartType === 'histogram'
+                            ? 'Bin frequency count'
+                            : 'Accepts positive (+) and negative (-) values'
+                        }
+                        value={valDisplay}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw !== '' && !/^[-+]?\d*\.?\d*$/.test(raw)) return;
+                          setSignedNumDrafts((prev) => ({ ...prev, [valKey]: raw }));
+                          if (/^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) {
+                            const parsed = Number(raw);
+                            if (Number.isFinite(parsed)) {
+                              setChartData((prev) =>
+                                prev.map((x, i) =>
+                                  i === cIdx
+                                    ? {
+                                        ...x,
+                                        items: x.items.map((it, j) =>
+                                          j === pIdx
+                                            ? {
+                                                ...it,
+                                                value:
+                                                  chartType === 'pie' || chartType === 'histogram'
+                                                    ? Math.max(0, parsed)
+                                                    : parsed,
+                                              }
+                                            : it
+                                        ),
+                                      }
+                                    : x
+                                )
+                              );
+                            }
+                          } else if (raw === '') {
                             setChartData((prev) =>
                               prev.map((x, i) =>
                                 i === cIdx
                                   ? {
                                       ...x,
                                       items: x.items.map((it, j) =>
-                                        j === pIdx ? { ...it, value: parsed } : it
+                                        j === pIdx ? { ...it, value: 0 } : it
                                       ),
                                     }
                                   : x
                               )
                             );
                           }
-                        } else if (raw === '') {
+                        }}
+                        onBlur={() => {
+                          setSignedNumDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[valKey];
+                            return next;
+                          });
+                        }}
+                        className="w-24 min-w-0 px-2 py-1 rounded border border-slate-300 font-mono tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
                           setChartData((prev) =>
                             prev.map((x, i) =>
-                              i === cIdx
-                                ? {
-                                    ...x,
-                                    items: x.items.map((it, j) =>
-                                      j === pIdx ? { ...it, value: 0 } : it
-                                    ),
-                                  }
-                                : x
+                              i === cIdx ? { ...x, items: x.items.filter((_, j) => j !== pIdx) } : x
                             )
-                          );
-                        }
-                      }}
-                      onBlur={() => {
-                        setSignedNumDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[valKey];
-                          return next;
-                        });
-                      }}
-                      className="w-24 min-w-0 px-2 py-1 rounded border border-slate-300 font-mono tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setChartData((prev) =>
-                          prev.map((x, i) =>
-                            i === cIdx ? { ...x, items: x.items.filter((_, j) => j !== pIdx) } : x
                           )
-                        )
-                      }
-                      className="text-rose-600 p-1 cursor-pointer shrink-0"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() =>
-                  setChartData((prev) =>
-                    prev.map((x, i) =>
-                      i === cIdx ? { ...x, items: [...x.items, { label: '', value: 0 }] } : x
+                        }
+                        className="text-rose-600 p-1 cursor-pointer shrink-0"
+                        aria-label="Remove data row"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setChartData((prev) =>
+                      prev.map((x, i) =>
+                        i === cIdx ? { ...x, items: [...x.items, { label: '', value: 0 }] } : x
+                      )
                     )
-                  )
-                }
-                className="text-[11px] text-cyan-800 hover:underline font-semibold cursor-pointer"
-              >
-                + Add Data Row
-              </button>
+                  }
+                  className="text-[11px] text-cyan-800 hover:underline font-semibold cursor-pointer"
+                >
+                  {meta.addRowLabel}
+                </button>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Optional Bill of Materials (BOM) Table */}

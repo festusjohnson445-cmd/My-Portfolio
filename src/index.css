@@ -542,6 +542,82 @@ html.dark .fesline-logo-subtitle {
   }
 }
 
+@keyframes santaSleighGlide {
+  0% {
+    transform: translate3d(-340px, 18px, 0) rotate(-2deg);
+    opacity: 0;
+  }
+  6% {
+    opacity: 0.95;
+  }
+  28% {
+    transform: translate3d(26vw, -10px, 0) rotate(1deg);
+  }
+  55% {
+    transform: translate3d(58vw, 12px, 0) rotate(-1.5deg);
+  }
+  84% {
+    transform: translate3d(92vw, -8px, 0) rotate(1deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(calc(100vw + 360px), 16px, 0) rotate(0deg);
+    opacity: 0;
+  }
+}
+
+@keyframes champagneRise {
+  0% {
+    transform: translate3d(0, 18px, 0) scale(0.72);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate3d(var(--drift, 14px), -95vh, 0) scale(1.12);
+    opacity: 0;
+  }
+}
+
+@keyframes goldenRayBurst {
+  0% {
+    transform: translate(-50%, -50%) rotate(var(--deg, 0deg)) scaleX(0.05);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  58% {
+    transform: translate(-50%, -50%) rotate(var(--deg, 0deg)) translateX(var(--len, 42px)) scaleX(1);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(var(--deg, 0deg)) translateX(calc(var(--len, 42px) * 1.35)) scaleX(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes galaShimmer {
+  0% {
+    transform: translate3d(0, -110%, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.45;
+  }
+  75% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translate3d(0, 120vh, 0);
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
