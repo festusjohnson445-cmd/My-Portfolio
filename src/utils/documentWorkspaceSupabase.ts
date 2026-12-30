@@ -124,6 +124,8 @@ const resizePassportImageToJpeg = async (
   });
 };
 
+let careerPassportsBucketUnavailable = false;
+
 export const uploadCareerStudioPassportImage = async (
   file: File
 ): Promise<{ publicUrl: string; storagePath?: string }> => {
@@ -135,33 +137,46 @@ export const uploadCareerStudioPassportImage = async (
   const fileName = `passports/passport_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`;
 
   try {
-    const { error: passportErr } = await supabase.storage
-      .from(PASSPORT_BUCKET)
-      .upload(fileName, blob, { contentType: 'image/jpeg', upsert: false });
+    if (!careerPassportsBucketUnavailable) {
+      const { error: passportErr } = await supabase.storage
+        .from(PASSPORT_BUCKET)
+        .upload(fileName, blob, { contentType: 'image/jpeg', cacheControl: '3600', upsert: false });
 
-    if (!passportErr) {
-      const { data } = supabase.storage.from(PASSPORT_BUCKET).getPublicUrl(fileName);
-      if (data?.publicUrl) {
-        return {
-          publicUrl: data.publicUrl,
-          storagePath: `${PASSPORT_BUCKET}:${fileName}`,
-        };
+      if (!passportErr) {
+        const { data } = supabase.storage.from(PASSPORT_BUCKET).getPublicUrl(fileName);
+        if (data?.publicUrl) {
+          return {
+            publicUrl: data.publicUrl,
+            storagePath: `${PASSPORT_BUCKET}:${fileName}`,
+          };
+        }
+      } else if (/not found|bucket|policy|row-level|forbidden/i.test(String(passportErr.message || ''))) {
+        careerPassportsBucketUnavailable = true;
       }
     }
 
-    // Fallback to shared materials bucket if career_passports bucket has not been created yet
+    // Fallback to shared materials bucket with 1 transient retry
     const fallbackPath = `career-studio-${fileName}`;
-    const { error: fallbackErr } = await supabase.storage
-      .from(STORAGE_BUCKET)
-      .upload(fallbackPath, blob, { contentType: 'image/jpeg', upsert: false });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { error: fallbackErr } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .upload(fallbackPath, blob, {
+          contentType: 'image/jpeg',
+          cacheControl: '3600',
+          upsert: attempt > 0,
+        });
 
-    if (!fallbackErr) {
-      const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(fallbackPath);
-      if (data?.publicUrl) {
-        return {
-          publicUrl: data.publicUrl,
-          storagePath: fallbackPath,
-        };
+      if (!fallbackErr) {
+        const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(fallbackPath);
+        if (data?.publicUrl) {
+          return {
+            publicUrl: data.publicUrl,
+            storagePath: fallbackPath,
+          };
+        }
+      }
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
       }
     }
   } catch (err) {
@@ -178,21 +193,34 @@ const uploadGeneratedAsset = async (
   allowUpsert = false
 ): Promise<{ publicUrl: string; storagePath: string } | null> => {
   if (!isSupabaseConfigured()) return null;
-  try {
-    const { error } = await supabase.storage.from(STORAGE_BUCKET).upload(path, blob, {
-      contentType,
-      upsert: allowUpsert,
-    });
-    if (error) {
-      console.warn('[DocWorkspace Storage Upload Warning]:', error.message);
-      return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { error } = await supabase.storage.from(STORAGE_BUCKET).upload(path, blob, {
+        contentType,
+        cacheControl: '3600',
+        upsert: allowUpsert || attempt > 0,
+      });
+      if (!error) {
+        const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+        return { publicUrl: data.publicUrl, storagePath: path };
+      }
+      if (/not found|bucket|policy|row-level|forbidden|unauthorized/i.test(String(error.message || ''))) {
+        console.warn('[DocWorkspace Storage Upload Warning]:', error.message);
+        return null;
+      }
+      if (attempt === 1) {
+        console.warn('[DocWorkspace Storage Upload Warning]:', error.message);
+      }
+    } catch (err) {
+      if (attempt === 1) {
+        console.warn('[DocWorkspace Storage Upload Exception]:', err);
+      }
     }
-    const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
-    return { publicUrl: data.publicUrl, storagePath: path };
-  } catch (err) {
-    console.warn('[DocWorkspace Storage Upload Exception]:', err);
-    return null;
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
   }
+  return null;
 };
 
 const PUBLISHED_DOCS_TTL_MS = 2 * 60 * 1000;

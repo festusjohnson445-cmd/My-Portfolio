@@ -638,7 +638,7 @@ export const ProjectFormPanel: React.FC<ProjectFormPanelProps> = ({
               <input
                 type="file"
                 accept="image/*"
-                onChange={(e) => handleBucketUpload(e.target.files, 'thumbnail')}
+                onChange={(e) => { handleBucketUpload(e.target.files, 'thumbnail'); e.currentTarget.value = ''; }}
                 className="hidden"
               />
             </label>
@@ -737,7 +737,7 @@ export const ProjectFormPanel: React.FC<ProjectFormPanelProps> = ({
                       type="file"
                       multiple
                       accept=".pdf,application/pdf"
-                      onChange={(e) => handleBucketUpload(e.target.files, 'showcase_pdf')}
+                      onChange={(e) => { handleBucketUpload(e.target.files, 'showcase_pdf'); e.currentTarget.value = ''; }}
                       className="hidden"
                     />
                   </label>
@@ -842,7 +842,7 @@ export const ProjectFormPanel: React.FC<ProjectFormPanelProps> = ({
                       type="file"
                       multiple
                       accept="image/*"
-                      onChange={(e) => handleBucketUpload(e.target.files, 'showcase_image')}
+                      onChange={(e) => { handleBucketUpload(e.target.files, 'showcase_image'); e.currentTarget.value = ''; }}
                       className="hidden"
                     />
                   </label>
@@ -1047,7 +1047,7 @@ export const ProjectFormPanel: React.FC<ProjectFormPanelProps> = ({
                       type="file"
                       multiple
                       accept="image/*"
-                      onChange={(e) => handleBucketUpload(e.target.files, 'image')}
+                      onChange={(e) => { handleBucketUpload(e.target.files, 'image'); e.currentTarget.value = ''; }}
                       className="hidden"
                     />
                   </label>
@@ -1137,7 +1137,7 @@ export const ProjectFormPanel: React.FC<ProjectFormPanelProps> = ({
                       type="file"
                       multiple
                       accept=".pdf,.dwg,.dxf,.step,.stp,.iges,.igs,.sldprt,.sldasm,image/*"
-                      onChange={(e) => handleBucketUpload(e.target.files, 'cad')}
+                      onChange={(e) => { handleBucketUpload(e.target.files, 'cad'); e.currentTarget.value = ''; }}
                       className="hidden"
                     />
                   </label>
@@ -1219,7 +1219,7 @@ export const ProjectFormPanel: React.FC<ProjectFormPanelProps> = ({
                     <input
                       type="file"
                       multiple
-                      onChange={(e) => handleBucketUpload(e.target.files, 'document')}
+                      onChange={(e) => { handleBucketUpload(e.target.files, 'document'); e.currentTarget.value = ''; }}
                       className="hidden"
                     />
                   </label>
@@ -1296,7 +1296,7 @@ export const ProjectFormPanel: React.FC<ProjectFormPanelProps> = ({
                 type="file"
                 multiple
                 accept="video/*"
-                onChange={(e) => handleBucketUpload(e.target.files, 'video')}
+                onChange={(e) => { handleBucketUpload(e.target.files, 'video'); e.currentTarget.value = ''; }}
                 className="hidden"
               />
             </label>

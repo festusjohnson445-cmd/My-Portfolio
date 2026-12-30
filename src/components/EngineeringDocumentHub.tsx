@@ -1919,6 +1919,7 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                       if (e.target.files && e.target.files.length > 0) {
                         handleFilesPicked(e.target.files);
                       }
+                      e.currentTarget.value = '';
                     }}
                     className="hidden"
                   />
@@ -1931,6 +1932,7 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                       if (e.target.files && e.target.files.length > 0) {
                         handleFilesPicked(e.target.files);
                       }
+                      e.currentTarget.value = '';
                     }}
                     className="hidden"
                   />

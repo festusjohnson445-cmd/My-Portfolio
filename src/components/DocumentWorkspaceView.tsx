@@ -118,7 +118,7 @@ export const DocumentWorkspaceView: React.FC = () => {
   const [zoomPct, setZoomPct] = useState<number>(100);
   const [textScalePct, setTextScalePct] = useState<number>(100);
   const [aspectMode, setAspectMode] = useState<PreviewAspectMode>('a4');
-  const [isPrintViewOpen, setIsPrintViewOpen] = useState(false);
+  const [isPaperPrintMode, setIsPaperPrintMode] = useState(false);
   const [isUploadingPassport, setIsUploadingPassport] = useState(false);
   const passportInputRef = useRef<HTMLInputElement | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'info' | 'error'; text: string } | null>(
@@ -312,6 +312,7 @@ export const DocumentWorkspaceView: React.FC = () => {
     setZoomPct(100);
     setTextScalePct(100);
     setAspectMode('a4');
+    setIsPaperPrintMode(false);
   };
 
   const handleUpdatePreview = () => {
@@ -1013,23 +1014,25 @@ export const DocumentWorkspaceView: React.FC = () => {
                 <div className="flex items-center gap-1 shrink-0 overflow-x-auto flex-nowrap">
                   <button
                     type="button"
-                    onClick={() => setZoomPct((z) => Math.max(70, z - 10))}
-                    className="p-1 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 cursor-pointer shrink-0"
-                    title="Zoom out preview"
+                    disabled={zoomPct <= 0}
+                    onClick={() => setZoomPct((z) => Math.max(0, z - 10))}
+                    className="p-1 rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 cursor-pointer shrink-0"
+                    title="Zoom out preview (min 0%)"
                   >
                     <ZoomOut className="w-3.5 h-3.5" />
                   </button>
                   <span
-                    className="px-1 text-[10.5px] font-semibold text-slate-700 tabular-nums whitespace-nowrap shrink-0"
-                    title="Current Zoom"
+                    className="px-1 text-[10.5px] font-semibold text-slate-700 tabular-nums whitespace-nowrap shrink-0 min-w-[34px] text-center"
+                    title="Current Zoom (0%–150%)"
                   >
                     {zoomPct}%
                   </span>
                   <button
                     type="button"
-                    onClick={() => setZoomPct((z) => Math.min(130, z + 10))}
-                    className="p-1 rounded border border-slate-300 hover:bg-slate-100 text-slate-700 cursor-pointer shrink-0"
-                    title="Zoom in preview"
+                    disabled={zoomPct >= 150}
+                    onClick={() => setZoomPct((z) => Math.min(150, z + 10))}
+                    className="p-1 rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 cursor-pointer shrink-0"
+                    title="Zoom in preview (max 150%)"
                   >
                     <ZoomIn className="w-3.5 h-3.5" />
                   </button>
@@ -1038,17 +1041,19 @@ export const DocumentWorkspaceView: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setTextScalePct((s) => Math.max(85, s - 5))}
-                    className="px-1.5 py-0.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-800 text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0"
-                    title={`Decrease text size (${textScalePct}%)`}
+                    disabled={textScalePct <= 50}
+                    onClick={() => setTextScalePct((s) => Math.max(50, s - 5))}
+                    className="px-1.5 py-0.5 rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-800 text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                    title={`Decrease text size (${textScalePct}%, step ${Math.round((textScalePct - 100) / 5)} of -10..+10)`}
                   >
                     A-
                   </button>
                   <button
                     type="button"
-                    onClick={() => setTextScalePct((s) => Math.min(120, s + 5))}
-                    className="px-1.5 py-0.5 rounded border border-slate-300 hover:bg-slate-100 text-slate-800 text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0"
-                    title={`Increase text size (${textScalePct}%)`}
+                    disabled={textScalePct >= 150}
+                    onClick={() => setTextScalePct((s) => Math.min(150, s + 5))}
+                    className="px-1.5 py-0.5 rounded border border-slate-300 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed text-slate-800 text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                    title={`Increase text size (${textScalePct}%, step ${Math.round((textScalePct - 100) / 5)} of -10..+10)`}
                   >
                     A+
                   </button>
@@ -1065,30 +1070,80 @@ export const DocumentWorkspaceView: React.FC = () => {
 
                   <button
                     type="button"
-                    onClick={() => setIsPrintViewOpen(true)}
-                    className="p-1 rounded border border-slate-300 hover:bg-slate-100 text-cyan-900 cursor-pointer shrink-0"
-                    title="Open Print View"
+                    onClick={() => setIsPaperPrintMode((prev) => !prev)}
+                    aria-pressed={isPaperPrintMode}
+                    className={`p-1 rounded border transition-colors cursor-pointer shrink-0 ${
+                      isPaperPrintMode
+                        ? 'bg-cyan-900 border-cyan-900 text-white shadow-2xs'
+                        : 'border-slate-300 hover:bg-slate-100 text-cyan-900'
+                    }`}
+                    title={
+                      isPaperPrintMode
+                        ? 'Exit Print / PDF Paper Preview'
+                        : 'Toggle Print / PDF Paper Preview on Live Sheet'
+                    }
                   >
-                    <Printer className="w-3.5 h-3.5" />
+                    <Printer className="w-3 h-3" />
                   </button>
 
                   <button
                     type="button"
                     onClick={handleResetPreviewView}
                     className="p-1 rounded border border-slate-300 hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
-                    title="Reset zoom, text size & aspect ratio"
+                    title="Reset zoom, text size, aspect ratio & print view"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
 
-              <div className="p-2.5 sm:p-4 rounded-2xl bg-[#dbe3ed]/90 border border-[#b0bece] shadow-inner overflow-x-auto">
+              <div
+                className={`rounded-2xl border overflow-x-auto transition-all duration-200 ${
+                  isPaperPrintMode
+                    ? 'bg-slate-700/95 border-slate-600 shadow-inner p-3 sm:p-6'
+                    : 'bg-[#dbe3ed]/90 border-[#b0bece] shadow-inner p-2.5 sm:p-4'
+                }`}
+              >
+                {isPaperPrintMode && (
+                  <div className="a4-print-hide mb-3 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900/85 border border-slate-600/80 text-white font-serif">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Printer className="w-3 h-3 text-cyan-300 shrink-0" />
+                      <span className="text-[11px] font-semibold tracking-wide truncate">
+                        PDF &amp; Print Paper Preview ·{' '}
+                        {aspectMode === 'letter'
+                          ? 'US Letter (8.5 × 11 in)'
+                          : aspectMode === 'auto'
+                            ? 'A4 Fluid'
+                            : 'A4 (210 × 297 mm)'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-[10.5px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        <Printer className="w-3 h-3" />
+                        <span>Print</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsPaperPrintMode(false)}
+                        className="p-1 rounded-md bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+                        title="Exit paper preview"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <DocumentA4Preview
                   payload={committedPreviewPayload}
                   zoomPct={zoomPct}
                   textScalePct={textScalePct}
                   aspectMode={aspectMode}
+                  paperPrintMode={isPaperPrintMode}
                   onUploadPassportClick={() => passportInputRef.current?.click()}
                 />
               </div>
@@ -1165,7 +1220,7 @@ export const DocumentWorkspaceView: React.FC = () => {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
               {filteredPublishedDocs.map((doc) => {
                 const catMeta = getCategoryMeta(doc.category);
                 const page1Thumb =
@@ -1174,71 +1229,78 @@ export const DocumentWorkspaceView: React.FC = () => {
                 return (
                   <article
                     key={doc.id}
-                    className="rounded-2xl bg-white border border-[#b8c6d4] hover:border-cyan-700 shadow-xs hover:shadow-md transition-all flex flex-col justify-between overflow-hidden"
+                    className="group rounded-2xl bg-white border border-[#bac7d6] hover:border-cyan-700/80 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.08)] hover:shadow-[0_12px_28px_-8px_rgba(15,23,42,0.18)] transition-all duration-200 flex flex-col h-full overflow-hidden"
                   >
-                    <div>
-                      {/* Card Top: Clean Visual Preview of First Page of Document */}
-                      <div
-                        onClick={() => handleOpenPublishedDoc(doc)}
-                        className="relative w-full aspect-[4/3] sm:aspect-[210/220] bg-slate-100 border-b border-slate-200 overflow-hidden cursor-pointer flex items-start justify-center p-2"
-                      >
-                        {page1Thumb ? (
+                    {/* Card Top: Framed Paper Sheet Preview */}
+                    <div
+                      onClick={() => handleOpenPublishedDoc(doc)}
+                      className="relative w-full aspect-[4/3] bg-gradient-to-b from-[#e3eaf2] to-[#d5dfe9] border-b border-[#c9d4e0] overflow-hidden cursor-pointer flex items-center justify-center p-3.5"
+                    >
+                      {page1Thumb ? (
+                        <div className="w-full h-full flex items-center justify-center">
                           <img
                             src={page1Thumb}
                             alt={`First page preview of ${doc.title}`}
                             loading="lazy"
-                            className="w-full h-full object-contain bg-white shadow-xs rounded-xs border border-slate-200"
+                            className="max-w-full max-h-full object-contain bg-white border border-slate-300/90 shadow-[0_6px_16px_-4px_rgba(15,23,42,0.22)] rounded-[2px] group-hover:scale-[1.02] transition-transform duration-200"
                           />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-slate-400">
-                            <FileText className="w-10 h-10" />
-                          </div>
-                        )}
-                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded bg-white/95 border border-cyan-300 text-cyan-950 text-[10px] font-bold shadow-2xs font-serif">
-                          {catMeta.shortLabel}
-                        </span>
-                      </div>
+                        </div>
+                      ) : (
+                        <div className="w-3/4 h-full rounded-[2px] bg-white border border-slate-300/80 shadow-sm flex flex-col items-center justify-center text-slate-400 gap-1.5">
+                          <FileText className="w-9 h-9 text-slate-350" />
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            No Preview
+                          </span>
+                        </div>
+                      )}
+                      <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-md bg-slate-900/90 text-white text-[9.5px] font-bold uppercase tracking-[0.06em] shadow-xs font-serif">
+                        {catMeta.shortLabel}
+                      </span>
+                    </div>
 
-                      <div className="p-3.5 space-y-1.5">
+                    {/* Card Body */}
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-1.5">
                         <h3
                           onClick={() => handleOpenPublishedDoc(doc)}
-                          className="text-sm font-bold text-slate-950 leading-snug cursor-pointer hover:text-cyan-900 font-serif"
+                          className="text-[14px] font-bold text-slate-950 leading-snug line-clamp-2 cursor-pointer group-hover:text-cyan-900 transition-colors font-serif"
                         >
                           {doc.title}
                         </h3>
                         {doc.authorName && (
-                          <p className="text-[11px] font-semibold text-cyan-900 font-serif">
-                            By: {doc.authorName}
+                          <p className="text-[11px] font-semibold text-cyan-900 truncate font-serif">
+                            {doc.authorName}
                           </p>
                         )}
                         {doc.summary && (
-                          <p className="text-[11px] text-slate-600 line-clamp-2 leading-relaxed font-serif">
+                          <p className="text-[11.5px] text-slate-600 line-clamp-2 leading-relaxed font-serif">
                             {doc.summary}
                           </p>
                         )}
-                        <div className="flex items-center justify-between pt-1 text-[10.5px] text-slate-500 font-serif">
-                          <span>{new Date(doc.createdAt).toLocaleDateString()}</span>
-                          <div className="flex items-center gap-2.5 font-serif">
-                            <span className="inline-flex items-center gap-1">
-                              <Eye className="w-3 h-3" />
-                              {doc.viewsCount}
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              <Download className="w-3 h-3" />
-                              {doc.downloadsCount}
-                            </span>
-                          </div>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2.5 border-t border-slate-100 text-[10.5px] text-slate-500 font-serif tabular-nums">
+                        <span>{new Date(doc.createdAt).toLocaleDateString()}</span>
+                        <div className="flex items-center gap-3">
+                          <span className="inline-flex items-center gap-1" title="Views">
+                            <Eye className="w-3 h-3 text-slate-400" />
+                            {doc.viewsCount}
+                          </span>
+                          <span className="inline-flex items-center gap-1" title="Downloads">
+                            <Download className="w-3 h-3 text-slate-400" />
+                            {doc.downloadsCount}
+                          </span>
                         </div>
                       </div>
                     </div>
 
                     {/* Card Bottom Actions */}
-                    <div className="px-3.5 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-1.5 font-serif">
-                      <div className="flex items-center gap-1">
+                    <div className="px-3.5 py-2.5 bg-[#f2f6fa] border-t border-[#d3dce6] flex items-center justify-between gap-2 font-serif">
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleOpenPublishedDoc(doc)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-900 hover:bg-cyan-800 text-white text-[11px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-900 hover:bg-cyan-800 text-white text-[11px] font-semibold cursor-pointer shadow-2xs transition-colors"
                         >
                           <Eye className="w-3 h-3" />
                           <span>View</span>
@@ -1251,7 +1313,7 @@ export const DocumentWorkspaceView: React.FC = () => {
                               incrementGeneratedDocumentDownloads(doc.id);
                             }
                           }}
-                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-semibold cursor-pointer"
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-[#c3ceda] text-slate-800 text-[10.5px] font-bold cursor-pointer transition-colors"
                           title="Download A4 PDF"
                         >
                           PDF
@@ -1264,7 +1326,7 @@ export const DocumentWorkspaceView: React.FC = () => {
                               incrementGeneratedDocumentDownloads(doc.id);
                             }
                           }}
-                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-semibold cursor-pointer"
+                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-[#c3ceda] text-slate-800 text-[10.5px] font-bold cursor-pointer transition-colors"
                           title="Download Word DOCX"
                         >
                           DOCX
@@ -1276,7 +1338,7 @@ export const DocumentWorkspaceView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleLoadIntoEditor(doc)}
-                            className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 cursor-pointer"
+                            className="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-[#c3ceda] text-slate-700 cursor-pointer transition-colors"
                             title="Edit in Builder"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -1287,7 +1349,7 @@ export const DocumentWorkspaceView: React.FC = () => {
                             type="button"
                             disabled={isDeletingId === doc.id}
                             onClick={() => handleDeletePublished(doc)}
-                            className="px-2 py-1 rounded-lg bg-rose-700 text-white text-[10.5px] font-bold cursor-pointer"
+                            className="px-2 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[10.5px] font-bold cursor-pointer"
                           >
                             {isDeletingId === doc.id ? '...' : 'Confirm'}
                           </button>
@@ -1295,7 +1357,7 @@ export const DocumentWorkspaceView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(doc.id)}
-                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 cursor-pointer"
+                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 cursor-pointer transition-colors"
                             title="Delete published document"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1400,50 +1462,6 @@ export const DocumentWorkspaceView: React.FC = () => {
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* FULL-PAPER PRINT VIEW MODAL (Iframe-Safe window.print)   */}
-      {/* ======================================================== */}
-      {isPrintViewOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex flex-col">
-          <div className="px-4 py-3 bg-white border-b border-slate-200 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <Printer className="w-4 h-4 text-cyan-900 shrink-0" />
-              <span className="text-sm font-bold text-slate-950 truncate font-serif">
-                Print Preview — {activeMeta.label}
-              </span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-cyan-900 hover:bg-cyan-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Now</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsPrintViewOpen(false)}
-                className="p-1.5 rounded-lg text-slate-600 hover:text-slate-950 hover:bg-slate-100 cursor-pointer"
-                title="Close Print View"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto bg-slate-200/80 p-4 sm:p-8 flex justify-center">
-            <div className="a4-print-target w-full max-w-[794px]">
-              <DocumentA4Preview
-                payload={committedPreviewPayload}
-                zoomPct={100}
-                textScalePct={textScalePct}
-                aspectMode={aspectMode}
-              />
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

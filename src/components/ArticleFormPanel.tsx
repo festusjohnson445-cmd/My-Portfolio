@@ -632,7 +632,7 @@ export const ArticleFormPanel: React.FC<ArticleFormPanelProps> = ({
               <input
                 type="file"
                 accept="image/*"
-                onChange={(e) => handleBucketUpload(e.target.files, 'thumbnail')}
+                onChange={(e) => { handleBucketUpload(e.target.files, 'thumbnail'); e.currentTarget.value = ''; }}
                 className="hidden"
               />
             </label>
@@ -729,7 +729,7 @@ export const ArticleFormPanel: React.FC<ArticleFormPanelProps> = ({
                   <input
                     type="file"
                     accept={heroMedia.type === 'video' ? 'video/*' : 'image/*,.svg'}
-                    onChange={(e) => handleBucketUpload(e.target.files, 'hero')}
+                    onChange={(e) => { handleBucketUpload(e.target.files, 'hero'); e.currentTarget.value = ''; }}
                     className="hidden"
                   />
                 </label>
@@ -867,7 +867,7 @@ export const ArticleFormPanel: React.FC<ArticleFormPanelProps> = ({
                   type="file"
                   multiple
                   accept="image/*,.svg"
-                  onChange={(e) => handleBucketUpload(e.target.files, 'diagram')}
+                  onChange={(e) => { handleBucketUpload(e.target.files, 'diagram'); e.currentTarget.value = ''; }}
                   className="hidden"
                 />
               </label>
@@ -954,7 +954,7 @@ export const ArticleFormPanel: React.FC<ArticleFormPanelProps> = ({
                   type="file"
                   multiple
                   accept="image/*"
-                  onChange={(e) => handleBucketUpload(e.target.files, 'image')}
+                  onChange={(e) => { handleBucketUpload(e.target.files, 'image'); e.currentTarget.value = ''; }}
                   className="hidden"
                 />
               </label>
@@ -1041,7 +1041,7 @@ export const ArticleFormPanel: React.FC<ArticleFormPanelProps> = ({
                   type="file"
                   multiple
                   accept="video/*"
-                  onChange={(e) => handleBucketUpload(e.target.files, 'video')}
+                  onChange={(e) => { handleBucketUpload(e.target.files, 'video'); e.currentTarget.value = ''; }}
                   className="hidden"
                 />
               </label>
@@ -1152,7 +1152,7 @@ export const ArticleFormPanel: React.FC<ArticleFormPanelProps> = ({
                 <input
                   type="file"
                   multiple
-                  onChange={(e) => handleBucketUpload(e.target.files, 'attachment')}
+                  onChange={(e) => { handleBucketUpload(e.target.files, 'attachment'); e.currentTarget.value = ''; }}
                   className="hidden"
                 />
               </label>

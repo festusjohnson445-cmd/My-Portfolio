@@ -477,6 +477,7 @@ html.dark .fesline-logo-subtitle {
     margin: 0 !important;
     padding: 0 !important;
     transform: none !important;
+    zoom: 1 !important;
     box-shadow: none !important;
     background: transparent !important;
   }

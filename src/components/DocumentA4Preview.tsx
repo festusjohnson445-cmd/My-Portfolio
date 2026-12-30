@@ -40,6 +40,7 @@ interface DocumentA4PreviewProps {
   zoomPct?: number;
   textScalePct?: number;
   aspectMode?: PreviewAspectMode;
+  paperPrintMode?: boolean;
   onUploadPassportClick?: () => void;
   className?: string;
 }
@@ -200,7 +201,7 @@ const aspectRatioClass = (aspectMode: PreviewAspectMode): string => {
 };
 
 const makeFontMetrics = (density: SinglePageDensity, textScalePct: number) => {
-  const mul = Math.max(0.8, Math.min(1.25, textScalePct / 100));
+  const mul = Math.max(0.5, Math.min(1.5, textScalePct / 100));
   const px = (base: number) => `${(base * mul).toFixed(2)}px`;
   if (density === 'ultra') {
     return {
@@ -242,15 +243,32 @@ const makeFontMetrics = (density: SinglePageDensity, textScalePct: number) => {
 };
 
 // Zoom container: uses native CSS `zoom` (scales width, height & fonts cleanly with zero dead space)
-const ZoomSheetFrame: React.FC<{ zoomPct: number; children: React.ReactNode }> = ({
-  zoomPct,
-  children,
-}) => {
-  const scale = Math.max(0.6, Math.min(1.4, zoomPct / 100));
+// Supports zoom down to 0% safely and renders authentic printed-paper PDF framing when paperPrintMode is enabled.
+const ZoomSheetFrame: React.FC<{
+  zoomPct: number;
+  paperPrintMode?: boolean;
+  children: React.ReactNode;
+}> = ({ zoomPct, paperPrintMode = false, children }) => {
+  const clampedPct = Math.max(0, Math.min(150, Math.round(zoomPct)));
+  if (clampedPct === 0) {
+    return (
+      <div className="w-full min-h-[180px] rounded-xl border border-dashed border-slate-400/70 bg-white/80 flex flex-col items-center justify-center p-6 text-center font-serif">
+        <span className="text-sm font-bold text-slate-800">Preview scaled to 0%</span>
+        <span className="text-xs text-slate-500 mt-1">
+          Click Zoom In (+) to bring the document sheet back into view.
+        </span>
+      </div>
+    );
+  }
+  const scale = Math.max(0.1, Math.min(1.5, clampedPct / 100));
   return (
     <div className="w-full overflow-x-auto flex justify-center py-1 [-webkit-overflow-scrolling:touch]">
       <div
-        className="flex flex-col items-center gap-5 w-full max-w-[794px] origin-top"
+        className={`flex flex-col items-center gap-5 w-full max-w-[794px] origin-top ${
+          paperPrintMode
+            ? 'a4-print-target [&_.a4-paper-sheet]:shadow-[0_14px_38px_rgba(15,23,42,0.38),0_2px_8px_rgba(15,23,42,0.22)] [&_.a4-paper-sheet]:border-[#cbd5e1] [&_.a4-paper-sheet]:rounded-none'
+            : ''
+        }`}
         style={{ zoom: scale } as React.CSSProperties}
       >
         {children}
@@ -1563,6 +1581,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({
   zoomPct = 100,
   textScalePct = 100,
   aspectMode = 'a4',
+  paperPrintMode = false,
   onUploadPassportClick,
   className = '',
 }) => {
@@ -1582,7 +1601,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({
   );
   const hasContent = useMemo(() => hasAnyUserInput(payload), [payload]);
 
-  const textMul = Math.max(0.8, Math.min(1.25, textScalePct / 100));
+  const textMul = Math.max(0.5, Math.min(1.5, textScalePct / 100));
   const dPx = (base: number) => `${(base * textMul).toFixed(2)}px`;
 
   const isCentered =
@@ -1621,7 +1640,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({
   if (templateId === 'navy_sidebar' && singlePageModel) {
     return (
       <div className={`w-full ${className}`}>
-        <ZoomSheetFrame zoomPct={zoomPct}>
+        <ZoomSheetFrame zoomPct={zoomPct} paperPrintMode={paperPrintMode}>
           <NavySidebarSheet
             model={singlePageModel}
             textScalePct={textScalePct}
@@ -1636,7 +1655,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({
   if (templateId === 'warm_editorial' && singlePageModel) {
     return (
       <div className={`w-full ${className}`}>
-        <ZoomSheetFrame zoomPct={zoomPct}>
+        <ZoomSheetFrame zoomPct={zoomPct} paperPrintMode={paperPrintMode}>
           <WarmEditorialSheet
             model={singlePageModel}
             textScalePct={textScalePct}
@@ -1651,7 +1670,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({
   if (templateId === 'swiss_minimal' && singlePageModel) {
     return (
       <div className={`w-full ${className}`}>
-        <ZoomSheetFrame zoomPct={zoomPct}>
+        <ZoomSheetFrame zoomPct={zoomPct} paperPrintMode={paperPrintMode}>
           <SwissMinimalSheet
             model={singlePageModel}
             textScalePct={textScalePct}
@@ -1666,7 +1685,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({
   if (templateId === 'slate_two_page' && twoPageModel) {
     return (
       <div className={`w-full ${className}`}>
-        <ZoomSheetFrame zoomPct={zoomPct}>
+        <ZoomSheetFrame zoomPct={zoomPct} paperPrintMode={paperPrintMode}>
           <SlateTwoPageSheet
             model={twoPageModel}
             textScalePct={textScalePct}
@@ -1682,7 +1701,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({
   if (templateId === 'royal_passport' && singlePageModel) {
     return (
       <div className={`w-full ${className}`}>
-        <ZoomSheetFrame zoomPct={zoomPct}>
+        <ZoomSheetFrame zoomPct={zoomPct} paperPrintMode={paperPrintMode}>
           <RoyalPassportSheet
             model={singlePageModel}
             textScalePct={textScalePct}
@@ -1698,7 +1717,7 @@ export const DocumentA4Preview: React.FC<DocumentA4PreviewProps> = ({
   // RETAINED DEFAULT TEMPLATE (Classic Executive Serif)
   return (
     <div className={`w-full ${className}`}>
-      <ZoomSheetFrame zoomPct={zoomPct}>
+      <ZoomSheetFrame zoomPct={zoomPct} paperPrintMode={paperPrintMode}>
         <article
           aria-label={`${meta.label} A4 Preview`}
           style={{ fontFamily: '"Times New Roman", Times, serif' }}

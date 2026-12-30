@@ -821,48 +821,84 @@ export async function deleteMaterialFromSupabaseBucket(storagePath: string): Pro
  * - When bucket upload encounters an RLS permission restriction (or network disconnect),
  *   gracefully falls back to a Data URL so that files and voice notes NEVER fail to send or render.
  */
+let cachedChatMaterialsBucket: string | null = null;
+
 export async function uploadChatFileToMaterialsBucket(
   fileOrBlob: File | Blob,
   fileName: string,
   folder: 'files' | 'images' | 'voicenotes' = 'files'
 ): Promise<{ url: string; isStoredInBucket: boolean }> {
   const cleanName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const uniqueId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const lowerName = cleanName.toLowerCase();
+  const uniqueId =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
   const filePath = `chat/${folder}/${uniqueId}_${cleanName}`;
 
   let contentType = (fileOrBlob as any).type || '';
   if (!contentType || contentType === 'application/octet-stream') {
-    if (cleanName.endsWith('.pdf')) contentType = 'application/pdf';
-    else if (cleanName.endsWith('.png')) contentType = 'image/png';
-    else if (cleanName.endsWith('.jpg') || cleanName.endsWith('.jpeg')) contentType = 'image/jpeg';
-    else if (cleanName.endsWith('.webp')) contentType = 'image/webp';
-    else if (cleanName.endsWith('.wav')) contentType = 'audio/wav';
-    else if (cleanName.endsWith('.webm')) contentType = 'audio/webm';
-    else if (cleanName.endsWith('.mp3')) contentType = 'audio/mpeg';
-    else if (cleanName.endsWith('.step') || cleanName.endsWith('.stp')) contentType = 'model/step';
+    if (lowerName.endsWith('.pdf')) contentType = 'application/pdf';
+    else if (lowerName.endsWith('.png')) contentType = 'image/png';
+    else if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) contentType = 'image/jpeg';
+    else if (lowerName.endsWith('.webp')) contentType = 'image/webp';
+    else if (lowerName.endsWith('.gif')) contentType = 'image/gif';
+    else if (lowerName.endsWith('.svg')) contentType = 'image/svg+xml';
+    else if (lowerName.endsWith('.docx'))
+      contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    else if (lowerName.endsWith('.doc')) contentType = 'application/msword';
+    else if (lowerName.endsWith('.xlsx'))
+      contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    else if (lowerName.endsWith('.xls')) contentType = 'application/vnd.ms-excel';
+    else if (lowerName.endsWith('.pptx'))
+      contentType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    else if (lowerName.endsWith('.ppt')) contentType = 'application/vnd.ms-powerpoint';
+    else if (lowerName.endsWith('.csv')) contentType = 'text/csv';
+    else if (lowerName.endsWith('.txt') || lowerName.endsWith('.md')) contentType = 'text/plain';
+    else if (lowerName.endsWith('.zip')) contentType = 'application/zip';
+    else if (lowerName.endsWith('.wav')) contentType = 'audio/wav';
+    else if (lowerName.endsWith('.webm')) contentType = 'audio/webm';
+    else if (lowerName.endsWith('.mp3')) contentType = 'audio/mpeg';
+    else if (lowerName.endsWith('.step') || lowerName.endsWith('.stp')) contentType = 'model/step';
     else contentType = 'application/octet-stream';
   }
 
-  // 1. Attempt upload to Materials bucket
+  // 1. Attempt upload to cached or lowercase-first materials bucket with 1 transient retry
   try {
-    const bucketCandidates = ['Materials', 'materials'];
-    for (const bName of bucketCandidates) {
-      try {
-        const { data, error } = await supabase.storage
-          .from(bName)
-          .upload(filePath, fileOrBlob, {
-            contentType,
-            cacheControl: '3600',
-            upsert: true,
-          });
+    const bucketCandidates = cachedChatMaterialsBucket
+      ? [cachedChatMaterialsBucket, ...(cachedChatMaterialsBucket === 'materials' ? ['Materials'] : ['materials'])]
+      : ['materials', 'Materials'];
 
-        if (!error && data?.path) {
-          const { data: pubData } = supabase.storage.from(bName).getPublicUrl(data.path);
-          if (pubData?.publicUrl) {
-            return { url: pubData.publicUrl, isStoredInBucket: true };
+    for (const bName of bucketCandidates) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const { data, error } = await supabase.storage
+            .from(bName)
+            .upload(filePath, fileOrBlob, {
+              contentType,
+              cacheControl: '3600',
+              upsert: true,
+            });
+
+          if (!error && data?.path) {
+            cachedChatMaterialsBucket = bName;
+            const { data: pubData } = supabase.storage.from(bName).getPublicUrl(data.path);
+            if (pubData?.publicUrl) {
+              return { url: pubData.publicUrl, isStoredInBucket: true };
+            }
           }
+          // Skip retry on definite bucket/auth errors so fallback is immediate
+          const errMsg = String(error?.message || '');
+          if (/not found|bucket|policy|row-level|forbidden|unauthorized/i.test(errMsg)) {
+            break;
+          }
+        } catch {
+          // retry once on transient network hiccup
         }
-      } catch {}
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 350));
+        }
+      }
     }
   } catch (bucketErr) {
     console.warn('[Materials bucket upload notice, falling back to data URL]:', bucketErr);

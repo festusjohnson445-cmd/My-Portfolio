@@ -538,6 +538,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
   // For visitor: clear chat confirmation modal state
   const [isVisitorClearModalOpen, setIsVisitorClearModalOpen] = useState(false);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
 
   // Voice note recording states
   const [isRecording, setIsRecording] = useState(false);
@@ -2728,48 +2729,89 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     }
   };
 
-  // File Upload Attachment (Uploaded to Supabase "Materials" bucket with resilient Data URL fallback)
+  // File Upload Attachment (Uploaded concurrently to Supabase "materials" bucket with resilient Data URL fallback)
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    const fileList = Array.from(files);
-    const newAttachments: ChatAttachment[] = [];
+    const MAX_CHAT_UPLOAD_BYTES = 25 * 1024 * 1024;
+    const rawFiles = Array.from(files);
+    e.currentTarget.value = '';
 
-    for (const file of fileList) {
-      const extension = file.name.split('.').pop()?.toLowerCase() || '';
-      let type: 'image' | 'pdf' | 'cad' | 'doc' = 'doc';
-      if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].includes(extension)) type = 'image';
-      else if (['pdf'].includes(extension)) type = 'pdf';
-      else if (['step', 'stp', 'sldprt', 'iges', 'dwg', 'dxf'].includes(extension)) type = 'cad';
+    const validFiles: File[] = [];
+    const skippedNames: string[] = [];
+    for (const f of rawFiles) {
+      if (f.size === 0 || f.size > MAX_CHAT_UPLOAD_BYTES) {
+        skippedNames.push(f.size === 0 ? `${f.name} (empty)` : `${f.name} (>25 MB)`);
+      } else {
+        validFiles.push(f);
+      }
+    }
 
-      const sizeKb = (file.size / 1024).toFixed(1);
-      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-      const sizeFormatted = file.size > 1024 * 1024 ? `${sizeMb} MB` : `${sizeKb} KB`;
+    if (skippedNames.length > 0) {
+      setDbWriteError(`Skipped file(s): ${skippedNames.join(', ')}`);
+      setTimeout(() => setDbWriteError(null), 5000);
+    }
+    if (validFiles.length === 0) return;
 
-      let url = '';
+    const dataUrlToBlobSync = (dataUrl: string): Blob | null => {
       try {
-        if (type === 'image') {
-          // Compress large images for instant rendering and compact storage
-          const compressedDataUrl = await compressImage(file, 1200, 0.85);
-          // Attempt upload to Materials bucket
+        const commaIdx = dataUrl.indexOf(',');
+        if (commaIdx === -1) return null;
+        const meta = dataUrl.slice(0, commaIdx);
+        const mimeMatch = meta.match(/data:([^;]+);base64/);
+        const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+        const binStr = atob(dataUrl.slice(commaIdx + 1));
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) {
+          bytes[i] = binStr.charCodeAt(i);
+        }
+        return new Blob([bytes], { type: mime });
+      } catch {
+        return null;
+      }
+    };
+
+    setIsUploadingAttachment(true);
+    try {
+      const uploadedAttachments = await Promise.all(
+        validFiles.map(async (file): Promise<ChatAttachment> => {
+          const extension = file.name.split('.').pop()?.toLowerCase() || '';
+          let type: 'image' | 'pdf' | 'cad' | 'doc' = 'doc';
+          if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].includes(extension)) type = 'image';
+          else if (['pdf'].includes(extension)) type = 'pdf';
+          else if (['step', 'stp', 'sldprt', 'iges', 'dwg', 'dxf'].includes(extension)) type = 'cad';
+
+          const sizeKb = (file.size / 1024).toFixed(1);
+          const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+          const sizeFormatted = file.size > 1024 * 1024 ? `${sizeMb} MB` : `${sizeKb} KB`;
+
+          let url = '';
           try {
-            const { blobUrl, revoke } = safeDataUrlToBlobUrl(compressedDataUrl);
-            const blobRes = await fetch(blobUrl).then((r) => r.blob()).catch(() => null);
-            revoke();
-            const uploadTarget = blobRes || file;
-            const uploadRes = await uploadChatFileToMaterialsBucket(uploadTarget, file.name, 'images');
-            url = uploadRes?.url || compressedDataUrl;
+            if (type === 'image') {
+              const compressedDataUrl = await compressImage(file, 1200, 0.85);
+              try {
+                const uploadTarget = dataUrlToBlobSync(compressedDataUrl) || file;
+                const uploadRes = await uploadChatFileToMaterialsBucket(uploadTarget, file.name, 'images');
+                url = uploadRes?.url || compressedDataUrl;
+              } catch {
+                url = compressedDataUrl;
+              }
+            } else {
+              try {
+                const uploadRes = await uploadChatFileToMaterialsBucket(file, file.name, 'files');
+                url = uploadRes?.url || '';
+              } catch {}
+              if (!url) {
+                url = await new Promise<string>((resolve) => {
+                  const reader = new FileReader();
+                  reader.onload = (ev) => resolve((ev.target?.result as string) || '');
+                  reader.onerror = () => resolve('');
+                  reader.readAsDataURL(file);
+                });
+              }
+            }
           } catch {
-            url = compressedDataUrl;
-          }
-        } else {
-          // Upload documents/CAD/PDF to Materials bucket
-          try {
-            const uploadRes = await uploadChatFileToMaterialsBucket(file, file.name, 'files');
-            url = uploadRes?.url || '';
-          } catch {}
-          if (!url) {
             url = await new Promise<string>((resolve) => {
               const reader = new FileReader();
               reader.onload = (ev) => resolve((ev.target?.result as string) || '');
@@ -2777,27 +2819,22 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
               reader.readAsDataURL(file);
             });
           }
-        }
-      } catch {
-        url = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (ev) => resolve((ev.target?.result as string) || '');
-          reader.onerror = () => resolve('');
-          reader.readAsDataURL(file);
-        });
-      }
 
-      newAttachments.push({
-        id: `att-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        name: file.name,
-        size: sizeFormatted,
-        type,
-        url: url || undefined,
-      });
+          return {
+            id: `att-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            name: file.name,
+            size: sizeFormatted,
+            type,
+            url: url || undefined,
+          };
+        })
+      );
+
+      setAttachedFiles((prev) => [...prev, ...uploadedAttachments]);
+    } finally {
+      setIsUploadingAttachment(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-
-    setAttachedFiles((prev) => [...prev, ...newAttachments]);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleRemoveAttachment = (id: string) => {
@@ -4184,6 +4221,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                         />
                         <button
                           type="button"
+                          disabled={isUploadingAttachment}
                           onClick={() => {
                             if (!isOwner && !isVisitorLoggedIn) {
                               setIsLoginRequiredPopupOpen(true);
@@ -4191,10 +4229,18 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                             }
                             fileInputRef.current?.click();
                           }}
-                          className="p-2 rounded-full hover:bg-slate-200 text-[#243346] transition-colors cursor-pointer shrink-0"
-                          title="Attach documents, CAD files or images"
+                          className="p-2 rounded-full hover:bg-slate-200 disabled:opacity-60 text-[#243346] transition-colors cursor-pointer disabled:cursor-wait shrink-0"
+                          title={
+                            isUploadingAttachment
+                              ? 'Uploading attachment...'
+                              : 'Attach documents, CAD files or images'
+                          }
                         >
-                          <Paperclip className="w-4.5 h-4.5 text-[#243346]" />
+                          {isUploadingAttachment ? (
+                            <Loader2 className="w-4.5 h-4.5 text-[#0e627c] animate-spin" />
+                          ) : (
+                            <Paperclip className="w-4.5 h-4.5 text-[#243346]" />
+                          )}
                         </button>
                       </div>
 

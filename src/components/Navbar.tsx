@@ -5,6 +5,13 @@ import {
   ChevronDown,
   User,
   Snowflake,
+  Home,
+  MessageSquare,
+  FolderOpen,
+  Briefcase,
+  BookOpen,
+  FileText,
+  Shield,
 } from 'lucide-react';
 import { FeslineLogo } from './FeslineLogo';
 import { useProfileSync } from '../utils/profileState';
@@ -29,6 +36,17 @@ export const PROFILE_SUBSECTIONS: { id: string; label: string }[] = [
   { id: 'profile-publications', label: 'Research & Publications' },
   { id: 'profile-achievements', label: 'Achievements & Awards' },
 ];
+
+const NAV_ICONS: Record<PortfolioPart, React.ComponentType<{ className?: string }>> = {
+  home: Home,
+  profile: User,
+  messaging: MessageSquare,
+  overview: FolderOpen,
+  projects: Briefcase,
+  articles: BookOpen,
+  documents: FileText,
+  admin: Shield,
+};
 
 interface NavbarProps {
   activePart: PortfolioPart;
@@ -100,10 +118,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   // Main navigation order: Home, Profile, Messaging, Engineering Hub, Projects, Blog / Articles (+ Admin Dashboard when owner logged in)
   const navParts: { id: PortfolioPart; label: string; sub: string; hasDropdown?: boolean }[] = [
-    { id: 'home', label: 'Home', sub: 'Welcome & Portfolio Overview' },
-    { id: 'profile', label: 'Profile', sub: 'Bio, Experience, Publications & Awards', hasDropdown: true },
+    { id: 'home', label: 'Home', sub: 'Home Page & Overview' },
+    { id: 'profile', label: 'Profile', sub: 'Bio, Experience & Publications', hasDropdown: true },
     { id: 'messaging', label: 'Messaging', sub: 'Direct Chat & Technical Inquiries' },
-    { id: 'overview', label: 'Engineering Hub', sub: 'Technical Documents & Device Uploads' },
+    { id: 'overview', label: 'Engineering Hub', sub: 'Documents and Device Uploads' },
     { id: 'projects', label: 'Projects', sub: 'Engineering Portfolio & Case Studies' },
     { id: 'articles', label: 'Blog / Articles', sub: 'Engineering Articles & Publications' },
     { id: 'documents', label: 'Career Studio', sub: 'Career and Academic Documents Studio' },
@@ -130,7 +148,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       <header
         className={`fesline-global-header ${
           isMessaging ? 'sticky top-0 shrink-0' : 'fixed top-0 left-0 right-0'
-        } z-40 w-full bg-[#c7ced9]/95 backdrop-blur-md border-b border-[#9fb0c2] shadow-xs transition-all font-serif`}
+        } z-40 w-full bg-[#c9d2de]/92 backdrop-blur-lg border-b border-[#98a9bc] shadow-[0_2px_10px_-4px_rgba(15,23,42,0.18)] transition-all font-serif`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-3">
           {/* LEFT: MENU BUTTON & FESLINE BRAND */}
@@ -165,7 +183,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* CENTER: DESKTOP NAVIGATION LINKS (Order: Home, Profile, Messaging, Engineering Hub, Projects, Blog / Articles, [Admin Dashboard]) */}
           <nav
             ref={dropdownRef}
-            className="hidden lg:flex items-center gap-0.5 bg-[#e0e7ee]/90 px-1.5 py-0.5 rounded-xl border border-[#b4c2d1] shadow-inner font-serif relative"
+            aria-label="Menu"
+            className="hidden lg:flex items-center gap-0.5 bg-white/65 backdrop-blur-md px-1.5 py-0.5 rounded-xl border border-[#a8b8c9] shadow-[inset_0_1px_0_rgba(255,255,255,0.85),0_1px_3px_rgba(15,23,42,0.06)] font-serif relative"
           >
             {navParts.map((part) => {
               const isActive = activePart === part.id;
@@ -177,10 +196,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                       type="button"
                       onClick={() => setProfileDropdownOpen((prev) => !prev)}
                       aria-expanded={profileDropdownOpen}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold tracking-[0.01em] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                         isActive || profileDropdownOpen
-                          ? 'bg-slate-900 text-white shadow-xs'
-                          : 'text-slate-800 hover:text-slate-950 hover:bg-white/80'
+                          ? 'bg-gradient-to-b from-slate-800 to-slate-950 text-white shadow-xs'
+                          : 'text-slate-800 hover:text-cyan-950 hover:bg-white/90'
                       }`}
                       title="Open Profile Sections"
                     >
@@ -193,16 +212,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </button>
 
                     {profileDropdownOpen && (
-                      <div className="absolute left-0 mt-2 w-56 rounded-xl bg-white border border-[#b4c2d1] shadow-xl py-1.5 z-50 font-serif animate-fade-in">
+                      <div className="absolute left-0 mt-2 w-56 rounded-xl bg-white/98 backdrop-blur-md border border-[#b4c2d1] shadow-xl py-1.5 z-50 font-serif animate-fade-in">
                         {PROFILE_SUBSECTIONS.map((sub) => (
                           <button
                             key={sub.id}
                             type="button"
                             onClick={() => handleNavClick('profile', sub.id)}
-                            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-[#e6ecf4] hover:text-cyan-950 flex items-center justify-between transition-colors cursor-pointer"
+                            className="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-[#e6ecf4] hover:text-cyan-950 flex items-center justify-between transition-colors cursor-pointer group"
                           >
                             <span>{sub.label}</span>
-                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-800 group-hover:translate-x-0.5 transition-all" />
                           </button>
                         ))}
                       </div>
@@ -216,16 +235,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                   key={part.id}
                   type="button"
                   onClick={() => handleNavClick(part.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold tracking-[0.01em] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                     isActive
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'text-slate-800 hover:text-slate-950 hover:bg-white/80'
+                      ? 'bg-gradient-to-b from-slate-800 to-slate-950 text-white shadow-xs'
+                      : 'text-slate-800 hover:text-cyan-950 hover:bg-white/90'
                   }`}
                   title={`Navigate to ${part.label}`}
                 >
                   {part.id === 'messaging' && unreadMsgCount > 0 && (
                     <span
-                      className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold leading-none shadow-2xs shrink-0"
+                      className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold leading-none shadow-2xs shrink-0 tabular-nums"
                       aria-label={`${unreadMsgCount} unread messages`}
                     >
                       {unreadMsgCount > 99 ? '99+' : unreadMsgCount}
@@ -285,7 +304,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       </header>
       {!isMessaging && <div className="h-16 w-full shrink-0" aria-hidden="true" />}
 
-      {/* SLIDE-OUT NAVIGATION DRAWER */}
+      {/* MODERNIZED SLIDE-OUT MENU DRAWER (All div wrap sizes retained; no added contents below menu bar) */}
       {menuOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -294,29 +313,32 @@ export const Navbar: React.FC<NavbarProps> = ({
             aria-hidden="true"
           />
 
-          <div className="relative w-60 sm:w-64 bg-[#eaf0f6] text-slate-900 h-full shadow-2xl flex flex-col justify-between z-10 border-r border-[#b0bece] overflow-y-auto font-serif">
+          <div className="relative w-60 sm:w-64 bg-[#eaf0f6] text-slate-900 h-full shadow-2xl flex flex-col justify-between z-10 border-r border-[#a6b5c7] overflow-y-auto font-serif">
             <div>
               {/* Drawer Header */}
-              <div className="px-3.5 py-3 border-b border-[#cbd5e1] flex items-center justify-between bg-[#dbe3ed]">
+              <div className="px-3.5 py-3 border-b border-[#c1cddb] flex items-center justify-between bg-gradient-to-r from-[#d4dde8] to-[#e4ebf3]">
                 <div className="flex items-center gap-2">
                   <FeslineLogo className="h-5 w-auto" showSubtitle={false} />
-                  <h2 className="text-[9px] font-bold text-slate-900 leading-none">Navigation</h2>
+                  <h2 className="text-xs font-bold uppercase tracking-[0.08em] text-slate-900 leading-none">
+                    Menu
+                  </h2>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setMenuOpen(false)}
-                  className="p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/80 transition-colors cursor-pointer"
+                  className="p-1 rounded-lg bg-white/70 hover:bg-white border border-transparent hover:border-[#b9c7d6] text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
                   aria-label="Close menu"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Navigation Items List */}
+              {/* Menu Items List */}
               <div className="p-3 space-y-1.5">
                 {navParts.map((part) => {
                   const isActive = activePart === part.id;
+                  const Icon = NAV_ICONS[part.id];
 
                   if (part.hasDropdown) {
                     return (
@@ -325,40 +347,47 @@ export const Navbar: React.FC<NavbarProps> = ({
                           type="button"
                           onClick={() => setDrawerProfileOpen((prev) => !prev)}
                           aria-expanded={drawerProfileOpen}
-                          className={`w-full text-left px-2.5 py-1.5 rounded-lg border flex items-center justify-between transition-all cursor-pointer ${
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-1.5 transition-all duration-150 cursor-pointer group ${
                             isActive || drawerProfileOpen
-                              ? 'bg-slate-900 border-slate-900 text-white font-bold shadow-sm'
-                              : 'bg-white hover:bg-white/80 border-[#cbd5e1] text-slate-800 hover:border-slate-400'
+                              ? 'bg-gradient-to-r from-slate-900 to-slate-800 border-slate-900 text-white font-bold shadow-sm'
+                              : 'bg-white/95 hover:bg-white border-[#c8d4e0] text-slate-900 hover:border-cyan-700/60 shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
                           }`}
                         >
-                          <div className="min-w-0">
-                            <span className="block text-xs font-bold leading-tight">{part.label}</span>
-                            <span
-                              className={`block text-[10px] mt-0.5 truncate ${
-                                isActive || drawerProfileOpen ? 'text-slate-300' : 'text-slate-600'
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Icon
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                isActive || drawerProfileOpen ? 'text-cyan-300' : 'text-cyan-800/85'
                               }`}
-                            >
-                              {part.sub}
-                            </span>
+                            />
+                            <div className="min-w-0">
+                              <span className="block text-[12.5px] font-bold leading-snug">{part.label}</span>
+                              <span
+                                className={`block text-[10px] leading-tight truncate ${
+                                  isActive || drawerProfileOpen ? 'text-slate-300' : 'text-slate-600'
+                                }`}
+                              >
+                                {part.sub}
+                              </span>
+                            </div>
                           </div>
                           <ChevronDown
-                            className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                            className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
                               drawerProfileOpen ? 'rotate-180' : ''
-                            }`}
+                            } ${isActive || drawerProfileOpen ? 'text-cyan-300' : 'text-slate-400'}`}
                           />
                         </button>
 
                         {drawerProfileOpen && (
-                          <div className="pl-2.5 space-y-1">
+                          <div className="pl-2.5 ml-1.5 border-l border-cyan-700/35 space-y-1">
                             {PROFILE_SUBSECTIONS.map((sub) => (
                               <button
                                 key={sub.id}
                                 type="button"
                                 onClick={() => handleNavClick('profile', sub.id)}
-                                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/90 hover:bg-[#dbe5f0] border border-[#cbd5e1] text-[11px] font-semibold text-slate-800 flex items-center justify-between transition-colors cursor-pointer"
+                                className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white/95 hover:bg-[#dfe8f2] border border-[#cbd5e1] hover:border-cyan-700/40 text-[11.5px] font-semibold text-slate-800 hover:text-cyan-950 flex items-center justify-between transition-colors cursor-pointer group"
                               >
                                 <span>{sub.label}</span>
-                                <ChevronRight className="w-3 h-3 text-slate-400" />
+                                <ChevronRight className="w-3 h-3 text-slate-400 group-hover:text-cyan-800 group-hover:translate-x-0.5 transition-all" />
                               </button>
                             ))}
                           </div>
@@ -372,25 +401,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                       key={part.id}
                       type="button"
                       onClick={() => handleNavClick(part.id)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg border flex items-center justify-between gap-1.5 transition-all duration-150 cursor-pointer group ${
                         isActive
-                          ? 'bg-slate-950 border-slate-950 text-white font-bold shadow-md'
-                          : 'bg-white hover:bg-white/80 border-[#cbd5e1] text-slate-800 hover:border-slate-400'
+                          ? 'bg-gradient-to-r from-slate-950 to-slate-800 border-slate-950 text-white font-bold shadow-md'
+                          : 'bg-white/95 hover:bg-white border-[#c8d4e0] text-slate-900 hover:border-cyan-700/60 shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
                       }`}
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {part.id === 'messaging' && unreadMsgCount > 0 && (
+                      <div className="flex items-center gap-2 min-w-0">
+                        {part.id === 'messaging' && unreadMsgCount > 0 ? (
                           <span
-                            className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold leading-none shadow-2xs shrink-0"
+                            className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold leading-none shadow-2xs shrink-0 tabular-nums"
                             aria-label={`${unreadMsgCount} unread messages`}
                           >
                             {unreadMsgCount > 99 ? '99+' : unreadMsgCount}
                           </span>
+                        ) : (
+                          <Icon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isActive ? 'text-cyan-300' : 'text-cyan-800/85'
+                            }`}
+                          />
                         )}
                         <div className="min-w-0">
-                          <span className="block text-xs font-bold leading-tight">{part.label}</span>
+                          <span className="block text-[12.5px] font-bold leading-snug">{part.label}</span>
                           <span
-                            className={`block text-[10px] mt-0.5 truncate ${
+                            className={`block text-[10px] leading-tight truncate ${
                               isActive ? 'text-slate-300' : 'text-slate-600'
                             }`}
                           >
@@ -399,7 +434,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                         </div>
                       </div>
                       <ChevronRight
-                        className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-cyan-300' : 'text-slate-400'}`}
+                        className={`w-3.5 h-3.5 shrink-0 transition-transform group-hover:translate-x-0.5 ${
+                          isActive ? 'text-cyan-300' : 'text-slate-400 group-hover:text-cyan-800'
+                        }`}
                       />
                     </button>
                   );

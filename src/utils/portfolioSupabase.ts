@@ -1236,6 +1236,7 @@ async function uploadBlobDirectToBucket(params: {
         apikey: cfg.anonKey,
         Authorization: `Bearer ${authToken}`,
         'Content-Type': contentType,
+        'Cache-Control': '3600',
       };
       if (params.explicitStoragePath) {
         baseHeaders['x-upsert'] = 'true';
@@ -1258,6 +1259,7 @@ async function uploadBlobDirectToBucket(params: {
           apikey: cfg.anonKey,
           Authorization: `Bearer ${cfg.anonKey}`,
           'Content-Type': contentType,
+          'Cache-Control': '3600',
         };
         if (params.explicitStoragePath) {
           anonHeaders['x-upsert'] = 'true';
