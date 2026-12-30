@@ -2384,21 +2384,23 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {experiences.map((exp) => (
-                  <div key={exp.id} className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1.5 text-xs">
-                    <h3 className="font-bold text-slate-950 text-center">{exp.roleTitle}</h3>
-                    <div className="text-[11px] text-cyan-900 font-semibold text-center">
-                      {exp.organization} {exp.location ? `· ${exp.location}` : ''}
-                    </div>
-                    {(exp.startDate || exp.endDate || exp.isCurrent) && (
-                      <div className="text-[10px] text-slate-500 text-center">
-                        {exp.startDate} – {exp.isCurrent ? 'Present' : exp.endDate}
+                  <div key={exp.id} className="p-4 rounded-xl bg-white border border-[#cbd5e1] shadow-2xs space-y-2 text-xs">
+                    <div className="text-center border-b border-slate-100 pb-2 space-y-0.5">
+                      <h3 className="text-[13px] font-bold text-slate-950 leading-snug">{exp.roleTitle}</h3>
+                      <div className="text-[11px] text-cyan-900 font-semibold">
+                        {exp.organization} {exp.location ? `· ${exp.location}` : ''}
                       </div>
-                    )}
-                    {exp.summary && <p className="text-[11px] text-slate-700 leading-relaxed text-justify">{exp.summary}</p>}
+                      {(exp.startDate || exp.endDate || exp.isCurrent) && (
+                        <div className="text-[10px] text-slate-500 font-mono tabular-nums">
+                          {exp.startDate} – {exp.isCurrent ? 'Present' : exp.endDate}
+                        </div>
+                      )}
+                    </div>
+                    {exp.summary && <p className="text-[11.5px] text-slate-700 leading-relaxed text-left">{exp.summary}</p>}
                     {exp.highlights && exp.highlights.length > 0 && (
-                      <ul className="list-disc list-inside space-y-0.5 text-[11px] text-slate-700">
+                      <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-700 text-left leading-relaxed">
                         {exp.highlights.map((h, i) => (
                           <li key={i}>{h}</li>
                         ))}
@@ -2434,27 +2436,31 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {publications.map((pub) => (
-                  <div key={pub.id} className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1.5 text-xs">
-                    <h3 className="font-bold text-slate-950 text-center">{pub.title}</h3>
-                    <div className="text-[11px] text-cyan-900 text-center">
-                      {pub.venueOrJournal} {pub.year ? `(${pub.year})` : ''}
+                  <div key={pub.id} className="p-4 rounded-xl bg-white border border-[#cbd5e1] shadow-2xs space-y-2 text-xs">
+                    <div className="text-center border-b border-slate-100 pb-2 space-y-0.5">
+                      <h3 className="text-[13px] font-bold text-slate-950 leading-snug">{pub.title}</h3>
+                      <div className="text-[11px] text-cyan-900 font-semibold">
+                        {pub.venueOrJournal} {pub.year ? `(${pub.year})` : ''}
+                      </div>
+                      {pub.authors && <div className="text-[10px] text-slate-500">{pub.authors}</div>}
                     </div>
-                    {pub.authors && <div className="text-[10px] text-slate-600 text-center">{pub.authors}</div>}
-                    {pub.abstract && <p className="text-[11px] text-slate-700 leading-relaxed text-justify">{pub.abstract}</p>}
-                    <div className="flex items-center justify-center gap-3 pt-1 text-[10px]">
-                      {pub.doiOrUrl && (
-                        <a href={pub.doiOrUrl} target="_blank" rel="noopener noreferrer" className="text-cyan-800 hover:underline font-semibold">
-                          View Publication
-                        </a>
-                      )}
-                      {pub.attachmentUrl && (
-                        <a href={pub.attachmentUrl} target="_blank" rel="noopener noreferrer" download className="text-cyan-800 hover:underline font-semibold">
-                          Download Paper
-                        </a>
-                      )}
-                    </div>
+                    {pub.abstract && <p className="text-[11.5px] text-slate-700 leading-relaxed text-left">{pub.abstract}</p>}
+                    {(pub.doiOrUrl || pub.attachmentUrl) && (
+                      <div className="flex items-center justify-center gap-4 pt-1 border-t border-slate-100 text-[10.5px]">
+                        {pub.doiOrUrl && (
+                          <a href={pub.doiOrUrl} target="_blank" rel="noopener noreferrer" className="text-cyan-800 hover:underline font-semibold">
+                            View Publication
+                          </a>
+                        )}
+                        {pub.attachmentUrl && (
+                          <a href={pub.attachmentUrl} target="_blank" rel="noopener noreferrer" download className="text-cyan-800 hover:underline font-semibold">
+                            Download Paper
+                          </a>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -2493,16 +2499,16 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
             </div>
 
             {/* Academic & Leadership Highlights */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1 text-center">
-                <span className="text-[10px] font-bold text-slate-500 uppercase">Academic Standing</span>
-                <div className="font-bold text-slate-950">{bioData.degree}</div>
-                {bioData.academicHonors && <div className="text-[11px] text-cyan-900">{bioData.academicHonors}</div>}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+              <div className="p-4 rounded-xl bg-white border border-[#cbd5e1] shadow-2xs space-y-1.5 text-center flex flex-col justify-center">
+                <span className="text-[9.5px] font-bold text-slate-500 uppercase tracking-wider">Academic Standing</span>
+                <div className="text-[13px] font-bold text-slate-950 leading-snug">{bioData.degree}</div>
+                {bioData.academicHonors && <div className="text-[11px] text-cyan-900 font-medium">{bioData.academicHonors}</div>}
               </div>
-              <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5">
-                <span className="text-[10px] font-bold text-slate-500 uppercase block text-center">Leadership &amp; Appointments</span>
+              <div className="p-4 rounded-xl bg-white border border-[#cbd5e1] shadow-2xs space-y-2">
+                <span className="text-[9.5px] font-bold text-slate-500 uppercase tracking-wider block text-center">Leadership &amp; Appointments</span>
                 {bioData.leadership ? (
-                  <ul className="list-disc list-inside space-y-1 text-left text-[11px] text-slate-800">
+                  <ul className="list-disc pl-4 space-y-1 text-left text-[11px] text-slate-800 leading-relaxed">
                     {bioData.leadership
                       .split(/\r?\n|[;|•]+/)
                       .map((item) => item.replace(/^[-*\s]+/, '').trim())
@@ -2519,22 +2525,26 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
 
             {/* Achievements List */}
             {achievements.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 {achievements.map((ach) => (
-                  <div key={ach.id} className="p-3 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1 text-xs">
-                    <div className="flex items-center justify-between gap-1 text-[10px]">
-                      <span className="font-bold text-cyan-900">{ach.category}</span>
-                      <span className={`font-semibold ${ach.verified ? 'text-emerald-800' : 'text-amber-700'}`}>
-                        {ach.verified ? 'Verified Certificate' : 'In Progress'}
-                      </span>
+                  <div key={ach.id} className="p-3.5 rounded-xl bg-white border border-[#cbd5e1] shadow-2xs flex flex-col justify-between gap-2 text-xs">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[9.5px] font-bold text-cyan-900 uppercase tracking-wide truncate">{ach.category}</span>
+                        <span className={`text-[8.5px] font-semibold tracking-tight shrink-0 whitespace-nowrap ${ach.verified ? 'text-emerald-700' : 'text-amber-700'}`}>
+                          {ach.verified ? 'Verified Certificate' : 'In Progress'}
+                        </span>
+                      </div>
+                      <h3 className="text-[12.5px] font-bold text-slate-950 text-left leading-snug">{ach.title}</h3>
+                      {(ach.issuer || ach.dateStr) && (
+                        <div className="text-[10px] text-slate-500 text-left">
+                          {ach.issuer ? ach.issuer : ''}{ach.issuer && ach.dateStr ? ' · ' : ''}{ach.dateStr ? ach.dateStr : ''}
+                        </div>
+                      )}
+                      {ach.description && <p className="text-[11px] text-slate-700 text-left leading-relaxed">{ach.description}</p>}
                     </div>
-                    <h3 className="font-bold text-slate-950 text-center">{ach.title}</h3>
-                    <div className="text-[10px] text-slate-500 text-center">
-                      {ach.issuer ? `From: ${ach.issuer}` : ''} {ach.dateStr ? `· ${ach.dateStr}` : ''}
-                    </div>
-                    {ach.description && <p className="text-[11px] text-slate-700 text-justify">{ach.description}</p>}
                     {ach.certificateUrl && (
-                      <div className="text-center pt-1">
+                      <div className="pt-1.5 border-t border-slate-100 text-left">
                         <a href={ach.certificateUrl} target="_blank" rel="noopener noreferrer" className="text-[10px] text-cyan-800 hover:underline font-semibold">
                           View Certificate
                         </a>
@@ -2620,13 +2630,13 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
               </div>
             )}
 
-            {/* All Skills Matrix (3 Parts: Core Engineering Skills, Handful Skills, IT Skills) */}
+            {/* Skills (3 Parts: Core Engineering Skills, Handful Skills, IT Skills) */}
             {bioData.skills && (
-              <div className="space-y-2.5 pt-1">
+              <div className="space-y-2.5 pt-2 border-t border-[#cbd5e1]/80">
                 <h3 className="text-xs sm:text-sm font-bold text-slate-950 text-center">
-                  Skills Matrix (Core Engineering Skills · Handful Skills · IT Skills)
+                  Skills
                 </h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                   {(() => {
                     const categorized = categorizeSkills(bioData.skills);
                     const categories: SkillCategoryName[] = [
@@ -2635,22 +2645,22 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
                       'IT Skills',
                     ];
                     const statusBadgeColor: Record<SkillStatus, string> = {
-                      'in progress': 'bg-amber-50 text-amber-800 border-amber-200',
-                      verified: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-                      licensed: 'bg-indigo-50 text-indigo-800 border-indigo-200',
-                      completed: 'bg-cyan-50 text-cyan-800 border-cyan-200',
+                      'in progress': 'text-amber-700',
+                      verified: 'text-emerald-700',
+                      licensed: 'text-indigo-700',
+                      completed: 'text-cyan-800',
                     };
                     return categories.map((cat) => (
-                      <div key={cat} className="p-3 rounded-xl bg-white border border-slate-200 space-y-2 text-xs">
-                        <h4 className="font-bold text-slate-950 text-center border-b border-slate-100 pb-1">
+                      <div key={cat} className="p-3.5 rounded-xl bg-white border border-[#cbd5e1] shadow-2xs space-y-2 text-xs">
+                        <h4 className="text-[11.5px] font-bold text-slate-950 text-center border-b border-slate-100 pb-1.5">
                           {cat}
                         </h4>
                         {categorized[cat].length === 0 ? (
-                          <p className="text-[11px] text-slate-400 text-center italic py-2">
+                          <p className="text-[10.5px] text-slate-400 text-center italic py-2">
                             No {cat.toLowerCase()} added yet.
                           </p>
                         ) : (
-                          <div className="space-y-1">
+                          <div className="divide-y divide-slate-100">
                             {categorized[cat].map((skill, idx) => {
                               const status = resolveSkillStatus(
                                 skill,
@@ -2660,11 +2670,11 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
                               return (
                                 <div
                                   key={`${skill}-${idx}`}
-                                  className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-slate-50 border border-slate-200 text-[11px]"
+                                  className="flex items-center justify-between gap-2 py-1.5 text-[11px]"
                                 >
                                   <span className="font-semibold text-slate-800 truncate">{skill}</span>
                                   <span
-                                    className={`shrink-0 px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${statusBadgeColor[status]}`}
+                                    className={`shrink-0 text-[8.5px] font-semibold tracking-tight whitespace-nowrap ${statusBadgeColor[status]}`}
                                   >
                                     {formatSkillStatusLabel(status)}
                                   </span>
@@ -2684,14 +2694,14 @@ ${documents.map((d) => `- ${d.title} (${d.category} / ${d.issuer} / ID: ${d.cred
       )}
 
       {/* ======================================================== */}
-      {/* 3. VERIFIED CREDENTIALS (SPECIALIZATION & COURSES)       */}
+      {/* 3. VERIFIED DOCUMENTS (SPECIALIZATION & COURSES)         */}
       {/* ======================================================== */}
-      {getBuiltInSection('credentials', 'Verified Documents & Credentials').visible && (
+      {getBuiltInSection('credentials', 'Verified Documents').visible && (
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 font-serif">
         <div className="p-4 sm:p-5 rounded-2xl bg-[#edf2f8] border border-[#b8c6d4] shadow-xs space-y-4 w-full overflow-hidden">
           <div className="border-b border-[#cbd5e1] pb-3 flex flex-col items-center justify-center text-center gap-2">
             <h2 className="text-sm sm:text-base font-bold text-slate-950 font-serif text-center">
-              {getBuiltInSection('credentials', 'Verified Documents & Credentials').label || 'Verified Documents & Credentials'}
+              {getBuiltInSection('credentials', 'Verified Documents').label || 'Verified Documents'}
             </h2>
 
             <div className="flex flex-wrap items-center justify-center gap-1.5">

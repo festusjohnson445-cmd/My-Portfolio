@@ -232,22 +232,22 @@ const ArticleMarkdownRenderer: React.FC<{ content: string }> = ({ content }) => 
   if (richHtml !== null) {
     return (
       <div
-        className="fesline-rich-article max-w-full overflow-x-hidden space-y-2 text-xs sm:text-sm text-slate-800 leading-relaxed font-serif break-words [&_h1]:text-lg [&_h1]:font-bold [&_h1]:text-slate-950 [&_h1]:pt-2 [&_h1]:pb-1 [&_h1]:border-b [&_h1]:border-slate-200 [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-slate-950 [&_h2]:pt-2 [&_h2]:pb-1 [&_h2]:border-b [&_h2]:border-slate-200 [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-slate-950 [&_h3]:pt-1.5 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-6 [&_blockquote]:border-l-4 [&_blockquote]:border-cyan-700 [&_blockquote]:pl-3 [&_blockquote]:italic [&_blockquote]:text-slate-700 [&_pre]:p-3 [&_pre]:rounded-lg [&_pre]:bg-slate-50 [&_pre]:border [&_pre]:border-slate-200 [&_pre]:overflow-x-auto [&_pre]:font-mono [&_pre]:text-[11px] [&_a]:text-cyan-800 [&_a]:underline [&_hr]:my-3 [&_hr]:border-slate-200 [&_table]:w-full [&_table]:block [&_table]:overflow-x-auto [&_img]:max-w-full [&_img]:h-auto"
+        className="fesline-rich-article max-w-full overflow-x-hidden space-y-3 text-[13.5px] sm:text-[15px] text-slate-800 leading-[1.75] font-serif break-words [&_p]:mb-3 [&_h1]:text-xl [&_h1]:sm:text-2xl [&_h1]:font-bold [&_h1]:text-slate-950 [&_h1]:pt-4 [&_h1]:pb-1.5 [&_h1]:border-b [&_h1]:border-slate-200 [&_h1]:leading-tight [&_h2]:text-lg [&_h2]:sm:text-xl [&_h2]:font-bold [&_h2]:text-slate-950 [&_h2]:pt-3.5 [&_h2]:pb-1.5 [&_h2]:border-b [&_h2]:border-slate-200 [&_h2]:leading-snug [&_h3]:text-base [&_h3]:font-bold [&_h3]:text-slate-900 [&_h3]:pt-2.5 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-6 [&_ul]:my-2.5 [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-6 [&_ol]:my-2.5 [&_blockquote]:border-l-4 [&_blockquote]:border-cyan-800 [&_blockquote]:bg-slate-50/80 [&_blockquote]:pl-4 [&_blockquote]:pr-3 [&_blockquote]:py-2.5 [&_blockquote]:my-3 [&_blockquote]:rounded-r-lg [&_blockquote]:italic [&_blockquote]:text-slate-700 [&_pre]:p-3.5 [&_pre]:rounded-xl [&_pre]:bg-slate-50 [&_pre]:border [&_pre]:border-slate-200 [&_pre]:overflow-x-auto [&_pre]:font-mono [&_pre]:text-[11.5px] [&_pre]:leading-relaxed [&_a]:text-cyan-800 [&_a]:underline [&_a]:underline-offset-2 [&_hr]:my-4 [&_hr]:border-slate-200 [&_table]:w-full [&_table]:block [&_table]:overflow-x-auto [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 [&_img]:my-3"
         dangerouslySetInnerHTML={{ __html: richHtml }}
       />
     );
   }
 
   return (
-    <div className="space-y-3 text-xs sm:text-sm text-slate-800 leading-relaxed font-serif">
+    <div className="space-y-3.5 text-[13.5px] sm:text-[15px] text-slate-800 leading-[1.75] font-serif">
       {blocks.map((blk, idx) => {
         if (blk.type === 'heading') {
           return (
             <h2
               key={idx}
               id={blk.id}
-              className={`font-bold text-slate-950 text-center pt-2 border-b border-slate-200 pb-1 ${
-                blk.level === 1 ? 'text-base sm:text-lg' : 'text-sm sm:text-base'
+              className={`font-bold text-slate-950 text-left pt-3.5 border-b border-slate-200 pb-1.5 leading-snug ${
+                blk.level === 1 ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'
               }`}
             >
               {blk.text}
@@ -836,17 +836,17 @@ export const ArticlesView: React.FC<ArticlesViewProps> = ({
         </div>
 
         {/* Article Body Container */}
-        <article className="w-full bg-white border border-[#b8c6d4] rounded-2xl p-3.5 sm:p-5 shadow-xs space-y-3.5">
-          <header className="text-center border-b border-slate-200 pb-3.5 space-y-2">
-            <h1 className="text-lg sm:text-2xl font-bold text-slate-950 text-center leading-snug">
+        <article className="w-full bg-white border border-[#b8c6d4] rounded-2xl p-4 sm:p-7 lg:p-8 shadow-xs space-y-5">
+          <header className="text-center border-b border-slate-200 pb-4 space-y-2.5">
+            <h1 className="text-xl sm:text-3xl font-bold text-slate-950 text-center leading-tight max-w-4xl mx-auto">
               {selectedArticle.title}
             </h1>
             {selectedArticle.summary && (
-              <p className="text-xs sm:text-sm text-slate-600 max-w-3xl mx-auto leading-relaxed">
+              <p className="text-[13px] sm:text-[15px] text-slate-600 max-w-3xl mx-auto leading-relaxed">
                 {selectedArticle.summary}
               </p>
             )}
-            <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-600 pt-0.5">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-600 pt-1">
               <span className="px-2.5 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-950 font-bold">
                 {selectedArticle.category}
               </span>

@@ -58,6 +58,22 @@
   code, pre, .font-mono {
     font-family: var(--font-mono);
   }
+
+  /* Crisp, reliable global form input baseline */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]),
+  textarea,
+  select {
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+    -webkit-appearance: none;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: none;
+    border-color: #164e63;
+    box-shadow: 0 0 0 2px rgba(22, 78, 99, 0.18);
+  }
 }
 
 /* Dark mode styling overrides */

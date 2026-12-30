@@ -239,8 +239,8 @@ const PdfPageRenderer: React.FC<{
         const canvas = canvasRef.current;
         if (!canvas) return;
         const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-        let renderDpr = Math.min(Math.max(rawDpr * 1.5, 2.25), 3.25);
-        const maxBackingDim = 3800;
+        let renderDpr = Math.min(Math.max(rawDpr * 1.75, 2.5), 3.75);
+        const maxBackingDim = 4096;
         if (cssW * renderDpr > maxBackingDim || cssH * renderDpr > maxBackingDim) {
           renderDpr = Math.max(1, Math.min(renderDpr, maxBackingDim / Math.max(cssW, cssH)));
         }
@@ -249,6 +249,7 @@ const PdfPageRenderer: React.FC<{
         canvas.height = Math.round(cssH * renderDpr);
         canvas.style.width = `${cssW}px`;
         canvas.style.height = `${cssH}px`;
+        canvas.style.display = 'block';
 
         const ctx = canvas.getContext('2d', { alpha: false });
         if (!ctx) return;
@@ -611,7 +612,7 @@ export const DocumentReaderModal: React.FC<DocumentReaderModalProps> = ({ doc, o
   // Reading Position & Preferences State
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
-  const [viewMode, setViewMode] = useState<'paginated' | 'continuous'>('paginated');
+  const [viewMode, setViewMode] = useState<'paginated' | 'continuous'>('continuous');
   const [zoom, setZoom] = useState(1);
   const pendingRestoreScrollRef = useRef<{ page: number; scrollRatio: number; viewMode: 'paginated' | 'continuous' } | null>(null);
   const programmaticSlideScrollUntilRef = useRef<number>(0);
@@ -1433,7 +1434,7 @@ export const DocumentReaderModal: React.FC<DocumentReaderModalProps> = ({ doc, o
           className={
             viewMode === 'paginated'
               ? 'flex-1 flex flex-row items-stretch overflow-x-auto overflow-y-hidden snap-x snap-mandatory scroll-smooth'
-              : 'flex-1 overflow-y-auto overflow-x-auto p-3 sm:p-6 space-y-5'
+              : 'flex-1 overflow-y-auto overflow-x-auto px-2.5 sm:px-6 py-4 sm:py-6 space-y-5 [-webkit-overflow-scrolling:touch]'
           }
         >
           {loadingDoc ? (
@@ -1476,7 +1477,7 @@ export const DocumentReaderModal: React.FC<DocumentReaderModalProps> = ({ doc, o
                 ))}
               </>
             ) : (
-              <div className="space-y-5 pb-10">
+              <div className="flex flex-col items-center space-y-5 pb-12">
                 {pdfPageNumbers.map((num) => (
                   <PdfPageRenderer
                     key={num}
@@ -1527,7 +1528,7 @@ export const DocumentReaderModal: React.FC<DocumentReaderModalProps> = ({ doc, o
                 ))}
               </>
             ) : (
-              <div className="space-y-5 pb-10">
+              <div className="flex flex-col items-center space-y-5 pb-12">
                 {parsedDoc.pages.map((pg) => (
                   <StructuredPageRenderer
                     key={pg.pageNumber}

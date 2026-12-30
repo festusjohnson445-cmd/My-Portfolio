@@ -26,7 +26,8 @@ import {
   Check,
   MessageSquare,
   Loader2,
-  AlertTriangle
+  AlertTriangle,
+  CornerUpLeft
 } from 'lucide-react';
 import {
   useProfileSync,
@@ -57,7 +58,7 @@ import {
 } from '../utils/supabase';
 import { VoiceNotePlayer, VoiceNoteData } from './VoiceNotePlayer';
 import { VisitorProfileModal, VisitorMessagingProfile } from './VisitorProfileModal';
-import { formatDuration, serializeMessagePayload, parseMessagePayload, safeDataUrlToBlobUrl, UniversalAudioRecorder } from '../utils/audioUtils';
+import { formatDuration, serializeMessagePayload, parseMessagePayload, safeDataUrlToBlobUrl, UniversalAudioRecorder, MessageReplyRef } from '../utils/audioUtils';
 
 export interface ChatAttachment {
   id: string;
@@ -83,6 +84,7 @@ export interface ChatMessage {
   created_at?: string;
   is_edited?: boolean;
   edited_at?: string;
+  replyTo?: MessageReplyRef;
 }
 
 export interface Conversation {
@@ -456,7 +458,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
           } else if (dbMessages && Array.isArray(dbMessages)) {
             const mappedMessages: ChatMessage[] = dbMessages.map((m: any) => {
               const isOwnerMsg = m.sender === 'festus' || m.sender_id === 'festus' || m.sender_id === ownerId;
-              const { text, voiceNote, attachments } = parseMessagePayload(m.content || m.text, m.voice_note || m.voiceNote, m.attachments);
+              const { text, voiceNote, attachments, replyTo } = parseMessagePayload(m.content || m.text, m.voice_note || m.voiceNote, m.attachments);
               return {
                 id: m.id || generateMessageId(),
                 sender: isOwnerMsg ? 'festus' : 'visitor',
@@ -468,6 +470,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                 status: m.status || (isOwnerMsg ? 'seen' : 'unseen'),
                 attachments: attachments || m.attachments || undefined,
                 voiceNote,
+                replyTo,
                 created_at: m.created_at || new Date().toISOString(),
               };
             });
@@ -566,6 +569,14 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
   const [editingText, setEditingText] = useState<string>('');
   const [isSavingEdit, setIsSavingEdit] = useState<boolean>(false);
 
+  // Swipe-to-reply / quoted reply state
+  const [replyingTo, setReplyingTo] = useState<MessageReplyRef | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [swipingMsgId, setSwipingMsgId] = useState<string | null>(null);
+  const [swipeOffsetX, setSwipeOffsetX] = useState<number>(0);
+  const swipeTouchRef = useRef<{ msgId: string; startX: number; startY: number; active: boolean } | null>(null);
+  const messageInputRef = useRef<HTMLInputElement | null>(null);
+
   // Sidebar filter for Owner: 'all' | 'important' | 'unread'
   const [sidebarFilter, setSidebarFilter] = useState<'all' | 'important' | 'unread'>('all');
 
@@ -645,7 +656,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
           if (!dbMsgError && dbMessages && Array.isArray(dbMessages)) {
             const mappedMessages: ChatMessage[] = dbMessages.map((m: any) => {
               const isOwnerMsg = m.sender === 'festus' || m.sender_id === 'festus' || m.sender_id === ownerId;
-              const { text, voiceNote, attachments } = parseMessagePayload(m.content || m.text, m.voice_note || m.voiceNote, m.attachments);
+              const { text, voiceNote, attachments, replyTo } = parseMessagePayload(m.content || m.text, m.voice_note || m.voiceNote, m.attachments);
               return {
                 id: m.id || generateMessageId(),
                 sender: isOwnerMsg ? 'festus' : 'visitor',
@@ -657,6 +668,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                 status: m.status || (isOwnerMsg ? 'seen' : 'unseen'),
                 attachments: attachments || m.attachments || undefined,
                 voiceNote,
+                replyTo,
                 created_at: m.created_at || new Date().toISOString(),
               };
             });
@@ -924,7 +936,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         const vId = msgRow.visitor_id || targetId.replace(/^conv_/, '');
         if (deletedConvIdsRef.current.has(targetId) || deletedConvIdsRef.current.has(vId)) return;
 
-        const { text, voiceNote, attachments } = parseMessagePayload(msgRow.content || msgRow.text, msgRow.voice_note || msgRow.voiceNote, msgRow.attachments);
+        const { text, voiceNote, attachments, replyTo } = parseMessagePayload(msgRow.content || msgRow.text, msgRow.voice_note || msgRow.voiceNote, msgRow.attachments);
         const lastMsgText = text || (voiceNote ? '🎤 Voice note' : (attachments?.length ? `📎 ${attachments[0].name}` : (msgRow.last_message || 'New message')));
         const lastTimeStr = msgRow.timestamp || (msgRow.created_at ? new Date(msgRow.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
 
@@ -939,6 +951,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
           status: msgRow.status || (isOwnerMsg ? 'seen' : 'unseen'),
           attachments: attachments || msgRow.attachments || undefined,
           voiceNote,
+          replyTo: replyTo || msgRow.replyTo || undefined,
           created_at: msgRow.created_at || new Date().toISOString(),
         };
 
@@ -992,6 +1005,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                               text: parsedFull.text,
                               voiceNote: parsedFull.voiceNote || m.voiceNote,
                               attachments: parsedFull.attachments || m.attachments,
+                              replyTo: parsedFull.replyTo || m.replyTo,
                             }
                           : m
                       )
@@ -1335,7 +1349,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
       const mappedMessages: ChatMessage[] = (dbMessages || []).map((m: any) => {
         const isOwnerMsg = m.sender === 'festus' || m.sender_id === 'festus' || m.sender_id === ownerId;
-        const { text, voiceNote, attachments } = parseMessagePayload(m.content || m.text, m.voice_note || m.voiceNote, m.attachments);
+        const { text, voiceNote, attachments, replyTo } = parseMessagePayload(m.content || m.text, m.voice_note || m.voiceNote, m.attachments);
         return {
           id: m.id || generateMessageId(),
           sender: isOwnerMsg ? 'festus' : 'visitor',
@@ -1347,6 +1361,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
           status: m.status || (isOwnerMsg ? 'seen' : 'unseen'),
           attachments: attachments || m.attachments || undefined,
           voiceNote,
+          replyTo,
           created_at: m.created_at || new Date().toISOString(),
         };
       });
@@ -1559,7 +1574,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         if (!error && dbMessages && Array.isArray(dbMessages)) {
           const mapped: ChatMessage[] = dbMessages.map((m: any) => {
             const isOwnerMsg = m.sender === 'festus' || m.sender_id === 'festus' || m.sender_id === ownerId;
-            const { text, voiceNote, attachments } = parseMessagePayload(m.content || m.text, m.voice_note || m.voiceNote, m.attachments);
+            const { text, voiceNote, attachments, replyTo } = parseMessagePayload(m.content || m.text, m.voice_note || m.voiceNote, m.attachments);
             return {
               id: m.id || generateMessageId(),
               sender: isOwnerMsg ? 'festus' : 'visitor',
@@ -1571,6 +1586,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
               status: m.status || (isOwnerMsg ? 'seen' : 'unseen'),
               attachments: attachments || m.attachments || undefined,
               voiceNote,
+              replyTo,
               created_at: m.created_at || new Date().toISOString(),
             };
           });
@@ -1907,11 +1923,12 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       });
 
       // 3. Serialize and save to Supabase cloud database
-      const serialized = (targetMsg.attachments?.length || targetMsg.voiceNote)
+      const serialized = (targetMsg.attachments?.length || targetMsg.voiceNote || targetMsg.replyTo)
         ? serializeMessagePayload({
             text: trimmed,
             attachments: targetMsg.attachments,
             voiceNote: targetMsg.voiceNote,
+            replyTo: targetMsg.replyTo,
           })
         : trimmed;
 
@@ -2180,6 +2197,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     setIsUserScrolledUp(false);
     setTimeout(() => scrollToBottom('smooth', true), 30);
 
+    const currentReply = replyingTo ? { ...replyingTo } : undefined;
+    if (currentReply) setReplyingTo(null);
+
     if (isOwner) {
       const targetOwnerConvId = (activeConversation.id && activeConversation.id !== 'inbox-empty') ? activeConversation.id : (activeOwnerConvId || conversations[0]?.id || 'inbox-empty');
       const targetVisitorId = activeConversation.visitorId || targetOwnerConvId.replace(/^conv_/, '');
@@ -2195,6 +2215,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         timestamp: timeStr,
         status: 'unseen',
         voiceNote: voiceData,
+        replyTo: currentReply,
         created_at: nowIso,
       };
 
@@ -2293,6 +2314,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         timestamp: timeStr,
         status: 'unseen',
         voiceNote: voiceData,
+        replyTo: currentReply,
         created_at: nowIso,
       };
 
@@ -2482,13 +2504,15 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const currentText = inputMessage.trim();
     const currentAttachments = [...attachedFiles];
+    const currentReply = replyingTo ? { ...replyingTo } : undefined;
 
-    // Optimistic UI clear: wipe input box and attachment tray in 0ms for instant feedback
+    // Optimistic UI clear: wipe input box, reply quote, and attachment tray in 0ms for instant feedback
     updateInputMessage('');
     setAttachedFiles([]);
+    setReplyingTo(null);
     isUserScrolledUpRef.current = false;
     setIsUserScrolledUp(false);
-    setTimeout(() => scrollToBottom('smooth', true), 30);
+    setTimeout(() => scrollToBottom('smooth', true), 20);
 
     if (isOwner) {
       // 1. OWNER SENDS REAL REPLY (Reuses existing conversation_id, never creates duplicate conversations)
@@ -2506,6 +2530,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         timestamp: timeStr,
         status: 'unseen',
         attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+        replyTo: currentReply,
         created_at: nowIso,
       };
 
@@ -2593,6 +2618,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
         timestamp: timeStr,
         status: 'unseen', // Unseen until owner logs in and opens it
         attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+        replyTo: currentReply,
         created_at: nowIso,
       };
 
@@ -2932,32 +2958,33 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
             {/* ==================================================== */}
             {isOwner && (
               <div
-                className={`w-full md:w-80 lg:w-88 bg-white border-r border-[#cbd5e1] flex flex-col shrink-0 z-20 transition-all duration-200 ${
+                className={`w-full md:w-80 lg:w-88 bg-[#edf2f8] border-r border-[#b8c6d4] flex flex-col shrink-0 z-20 transition-all duration-200 ${
                   isMobileListOpen ? 'absolute inset-0 md:relative md:flex' : 'hidden md:flex'
                 }`}
               >
-                {/* Sidebar Top Bar */}
-                <div className="bg-[#1e88e5] text-white px-3.5 py-2.5 flex items-center justify-between shadow-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm tracking-wide">Visitor Inquiries</span>
-                    <span className="text-[11px] bg-white/20 px-2 py-0.5 rounded-full font-medium">
+                {/* Sidebar Top Bar (matches site slate header) */}
+                <div className="bg-[#243346] border-b border-[#1b2634] text-white px-3.5 py-2.5 flex items-center justify-between shadow-2xs shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-bold text-sm tracking-wide truncate">Visitor Inquiries</span>
+                    <span className="text-[10.5px] bg-white/15 border border-white/15 px-2 py-0.5 rounded-md font-mono tabular-nums">
                       {conversations.length}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       onClick={handleCreateNewConversation}
-                      className="p-1.5 hover:bg-white/15 rounded-lg text-white transition-colors cursor-pointer flex items-center gap-1 text-xs font-semibold"
+                      className="px-2 py-1 hover:bg-white/15 rounded-lg text-white border border-white/20 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap"
                       title="Start new conversation thread"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-3.5 h-3.5" />
                       <span>New</span>
                     </button>
                     {isMobileListOpen && (
                       <button
                         onClick={() => setIsMobileListOpen(false)}
-                        className="md:hidden p-1.5 hover:bg-white/15 rounded-lg text-white"
+                        className="md:hidden p-1.5 hover:bg-white/15 rounded-lg text-white cursor-pointer"
                         title="Close drawer"
+                        aria-label="Close drawer"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -2965,35 +2992,35 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                   </div>
                 </div>
 
-                {/* Sidebar Filter Tabs: All | Important ⭐ | Unread */}
-                <div className="flex items-center border-b border-slate-200 bg-[#f1f5f9] px-2 py-1 text-xs font-medium text-slate-600 gap-1">
+                {/* Sidebar Filter Tabs: All | Starred | Unread */}
+                <div className="flex items-center border-b border-[#b8c6d4] bg-[#e6ecf4] px-2 py-1.5 text-[11px] font-semibold text-slate-700 gap-1 shrink-0">
                   <button
                     onClick={() => setSidebarFilter('all')}
-                    className={`flex-1 py-1 px-2 rounded text-center transition-colors cursor-pointer ${
+                    className={`flex-1 py-1 px-2 rounded-md text-center transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                       sidebarFilter === 'all'
-                        ? 'bg-white text-[#1e88e5] font-bold shadow-xs'
-                        : 'hover:bg-slate-200 text-slate-600'
+                        ? 'bg-cyan-900 text-white font-bold shadow-2xs'
+                        : 'hover:bg-white/80 text-slate-700'
                     }`}
                   >
                     All ({conversations.length})
                   </button>
                   <button
                     onClick={() => setSidebarFilter('important')}
-                    className={`flex-1 py-1 px-2 rounded text-center transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+                    className={`flex-1 py-1 px-2 rounded-md text-center transition-colors cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap tabular-nums ${
                       sidebarFilter === 'important'
-                        ? 'bg-amber-100 text-amber-900 font-bold shadow-xs'
-                        : 'hover:bg-slate-200 text-slate-600'
+                        ? 'bg-cyan-900 text-white font-bold shadow-2xs'
+                        : 'hover:bg-white/80 text-slate-700'
                     }`}
                   >
-                    <Star className="w-3 h-3 text-amber-500 fill-amber-500" />
-                    <span>Starred ({conversations.filter((c) => c.important).length})</span>
+                    <Star className={`w-3 h-3 ${sidebarFilter === 'important' ? 'text-amber-300 fill-amber-300' : 'text-amber-600 fill-amber-500'}`} />
+                    <span>{conversations.filter((c) => c.important).length}</span>
                   </button>
                   <button
                     onClick={() => setSidebarFilter('unread')}
-                    className={`flex-1 py-1 px-2 rounded text-center transition-colors cursor-pointer ${
+                    className={`flex-1 py-1 px-2 rounded-md text-center transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                       sidebarFilter === 'unread'
-                        ? 'bg-cyan-100 text-cyan-900 font-bold shadow-xs'
-                        : 'hover:bg-slate-200 text-slate-600'
+                        ? 'bg-cyan-900 text-white font-bold shadow-2xs'
+                        : 'hover:bg-white/80 text-slate-700'
                     }`}
                   >
                     Unread ({conversations.filter((c) => c.unread && c.messages && c.messages.length > 0).length})
@@ -3001,27 +3028,39 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                 </div>
 
                 {/* Sidebar Search Filter */}
-                <div className="p-2 border-b border-slate-200 bg-[#f8fafc]">
+                <div className="p-2 border-b border-[#b8c6d4] bg-[#edf2f8] shrink-0">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      placeholder="Search senders, keywords, files..."
+                      placeholder="Search visitors, keywords, files..."
                       value={searchQuery}
                       onChange={(e) => {
                         setSearchQuery(e.target.value);
                         if (e.target.value) setIsSearchOpen(true);
                       }}
-                      className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#1e88e5]"
+                      className="w-full pl-8 pr-7 py-1.5 bg-white border border-[#b0bece] rounded-lg text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-800/35 focus:border-cyan-800 transition-all"
                     />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        aria-label="Clear search"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
                 {/* Conversations List */}
-                <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+                <div className="flex-1 overflow-y-auto bg-white divide-y divide-[#dce4ee]">
                   {filteredConversations.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-500">
-                      No visitor inquiries recorded yet.
+                    <div className="p-8 text-center text-xs text-slate-500 space-y-1.5">
+                      <MessageSquare className="w-6 h-6 text-slate-400 mx-auto" />
+                      <p className="font-semibold text-slate-700">No visitor inquiries found</p>
+                      <p className="text-[11px] text-slate-400">New visitor chats will appear here immediately.</p>
                     </div>
                   ) : (
                     filteredConversations.map((conv) => {
@@ -3029,57 +3068,67 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                       const displayName = conv.visitorName || conv.customName || conv.defaultLabel;
                       const isRenamed = !!(conv.visitorName || conv.customName);
                       const lastMsg = conv.messages[conv.messages.length - 1];
+                      const hasUnread = Boolean(conv.unread && conv.messages && conv.messages.length > 0 && !isActive);
 
                       return (
                         <div
                           key={conv.id}
                           onClick={() => handleSelectConversation(conv.id)}
-                          className={`p-3 flex items-start gap-2.5 cursor-pointer transition-colors relative group select-none ${
+                          className={`px-3 py-2.5 flex items-center gap-2.5 cursor-pointer transition-colors relative group select-none ${
                             isActive
-                              ? 'bg-[#e2e8f0] border-l-4 border-[#243346]'
-                              : 'hover:bg-[#f1f5f9]'
+                              ? 'bg-[#e6ecf4] shadow-[inset_3px_0_0_0_#164e63]'
+                              : hasUnread
+                              ? 'bg-cyan-50/45 hover:bg-[#edf2f8]'
+                              : 'hover:bg-[#edf2f8]/80'
                           }`}
                         >
                           {/* Avatar */}
-                          <div
-                            className={`relative w-8 h-8 rounded-full overflow-hidden ${conv.avatarColor || 'bg-slate-700'} text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs uppercase`}
-                          >
-                            <span>{displayName.charAt(0)}</span>
-                            {conv.avatarUrl && (
-                              <img
-                                src={conv.avatarUrl}
-                                alt={displayName}
-                                loading="lazy"
-                                decoding="async"
-                                className="absolute inset-0 w-full h-full object-cover"
-                                onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
-                              />
+                          <div className="relative shrink-0">
+                            <div
+                              className={`relative w-9 h-9 rounded-full overflow-hidden ${conv.avatarColor || 'bg-[#243346]'} text-white font-bold text-xs flex items-center justify-center shadow-2xs uppercase border border-[#b8c6d4]`}
+                            >
+                              <span>{displayName.charAt(0)}</span>
+                              {conv.avatarUrl && (
+                                <img
+                                  src={conv.avatarUrl}
+                                  alt={displayName}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="absolute inset-0 w-full h-full object-cover"
+                                  onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
+                                />
+                              )}
+                            </div>
+                            {hasUnread && (
+                              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-cyan-800 border-2 border-white" />
                             )}
                           </div>
 
                           {/* Info */}
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-1 mb-0.5">
+                          <div className="flex-1 min-w-0 space-y-0.5">
+                            <div className="flex items-center justify-between gap-1.5">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="font-semibold text-xs text-slate-900 truncate">
+                                <span className={`text-xs truncate ${hasUnread || isActive ? 'font-bold text-slate-950' : 'font-semibold text-slate-900'}`}>
                                   {displayName}
                                 </span>
                                 {!isRenamed && (
-                                  <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                                  <span className="text-[9.5px] text-slate-500 font-mono shrink-0">
                                     ({conv.defaultLabel})
                                   </span>
                                 )}
                               </div>
-                              <span className="text-[10px] text-slate-400 shrink-0">
+                              <span className={`text-[10px] shrink-0 tabular-nums font-mono ${hasUnread ? 'text-cyan-900 font-bold' : 'text-slate-500'}`}>
                                 {lastMsg?.timestamp || 'New'}
                               </span>
                             </div>
 
                             {/* Last Message Snippet */}
-                            <div className="flex items-center justify-between text-[11px] text-slate-500">
-                              <span className="truncate pr-2">
+                            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                              <span className={`truncate ${hasUnread ? 'text-slate-800 font-medium' : 'text-slate-600'}`}>
                                 {lastMsg ? (
-                                  lastMsg.sender === 'festus' ? `You: ${lastMsg.text || (lastMsg.voiceNote ? '🎤 Voice note' : 'File')}` : (lastMsg.text || (lastMsg.voiceNote ? '🎤 Voice note' : 'File'))
+                                  lastMsg.sender === 'festus'
+                                    ? `You: ${lastMsg.text || (lastMsg.voiceNote ? 'Voice note' : 'Attachment')}`
+                                    : (lastMsg.text || (lastMsg.voiceNote ? 'Voice note' : 'Attachment'))
                                 ) : (
                                   'Awaiting initial message'
                                 )}
@@ -3089,11 +3138,11 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                               {lastMsg && (
                                 <span className="shrink-0">
                                   {lastMsg.status === 'seen' ? (
-                                    <span className="text-[#243346] font-bold text-xs" title="Seen (marked twice)">
+                                    <span className="text-cyan-900 font-bold text-[11px]" title="Seen">
                                       ✓✓
                                     </span>
                                   ) : (
-                                    <span className="text-slate-400 font-bold text-xs" title="Unseen / Delivered (marked once)">
+                                    <span className="text-slate-400 font-bold text-[11px]" title="Delivered">
                                       ✓
                                     </span>
                                   )}
@@ -3104,34 +3153,34 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
                           {/* Action Buttons: Star Important, Rename, Delete */}
                           <div className="flex items-center gap-0.5 shrink-0">
-                            {/* Star Important Button */}
                             <button
                               type="button"
                               onClick={(e) => handleToggleImportant(conv.id, e)}
-                              className={`p-1 rounded hover:bg-slate-200 transition-colors cursor-pointer ${
-                                conv.important ? 'text-amber-500' : 'text-slate-300 opacity-60 group-hover:opacity-100 hover:text-amber-500'
+                              className={`p-1 rounded-md hover:bg-slate-200/80 transition-colors cursor-pointer ${
+                                conv.important ? 'text-amber-500' : 'text-slate-400 opacity-70 group-hover:opacity-100 hover:text-amber-500'
                               }`}
-                              title={conv.important ? "Starred as Important (Click to unstar)" : "Mark as Important"}
+                              title={conv.important ? 'Unstar inquiry' : 'Star as important'}
+                              aria-label={conv.important ? 'Unstar inquiry' : 'Star as important'}
                             >
                               <Star className={`w-3.5 h-3.5 ${conv.important ? 'fill-amber-400' : ''}`} />
                             </button>
 
-                            {/* Quick Rename Button */}
                             <button
                               type="button"
                               onClick={(e) => handleOpenRenameModal(conv, e)}
-                              className="opacity-70 sm:opacity-0 group-hover:opacity-100 p-1 hover:bg-slate-200 text-slate-600 rounded transition-opacity cursor-pointer"
+                              className="opacity-75 sm:opacity-0 group-hover:opacity-100 p-1 hover:bg-slate-200/80 text-cyan-900 rounded-md transition-opacity cursor-pointer"
                               title={`Rename ${conv.defaultLabel}`}
+                              aria-label={`Rename ${conv.defaultLabel}`}
                             >
-                              <Edit2 className="w-3 h-3 text-cyan-700" />
+                              <Edit2 className="w-3 h-3" />
                             </button>
 
-                            {/* Quick Delete Button */}
                             <button
                               type="button"
                               onClick={(e) => handlePromptDelete(conv, e)}
-                              className="p-1 hover:bg-red-50 text-slate-400 hover:text-red-600 rounded transition-colors cursor-pointer"
-                              title={`Delete ${conv.customName || conv.defaultLabel} from inquiries`}
+                              className="p-1 hover:bg-rose-100 text-slate-400 hover:text-rose-700 rounded-md transition-colors cursor-pointer"
+                              title={`Delete ${conv.customName || conv.defaultLabel}`}
+                              aria-label={`Delete ${conv.customName || conv.defaultLabel}`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -3143,11 +3192,11 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                 </div>
 
                 {/* Sidebar Footer */}
-                <div className="p-2.5 bg-[#f8fafc] border-t border-slate-200 text-[11px] text-slate-600 flex items-center justify-between">
-                  <span className="font-semibold text-slate-800">Owner Inbox (Festus)</span>
+                <div className="px-3 py-2 bg-[#e6ecf4] border-t border-[#b8c6d4] text-[11px] text-slate-700 flex items-center justify-between shrink-0">
+                  <span className="font-bold text-slate-900 truncate">Owner Inbox (Festus)</span>
                   <button
                     onClick={handleOwnerLogout}
-                    className="text-xs text-red-600 hover:underline cursor-pointer font-bold"
+                    className="text-[11px] text-rose-700 hover:text-rose-900 hover:underline cursor-pointer font-bold whitespace-nowrap"
                   >
                     Log Out
                   </button>
@@ -3623,12 +3672,84 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                   const isOwnerSender = msg.sender === 'festus' || (msg.sender_id && (msg.sender_id === resolvedOwnerId || msg.sender_id === 'festus'));
                   const isRight = isOwner ? isOwnerSender : !isOwnerSender;
                   const isLeft = !isRight;
+                  const bubbleSenderLabel = isRight
+                    ? 'You'
+                    : isOwner
+                    ? (activeConversation.visitorName || activeConversation.customName || activeConversation.defaultLabel || 'Visitor')
+                    : (profileName.split(',')[0] || 'Festus');
+                  const triggerReply = () => {
+                    if (!isOwner && !isVisitorLoggedIn) {
+                      setIsLoginRequiredPopupOpen(true);
+                      return;
+                    }
+                    const snippet = (msg.text || '').trim() || (msg.voiceNote ? `Voice note (${formatDuration(msg.voiceNote.duration || 0)})` : (msg.attachments?.[0]?.name ? `File: ${msg.attachments[0].name}` : 'Message'));
+                    setReplyingTo({
+                      id: msg.id,
+                      sender: isOwnerSender ? 'festus' : 'visitor',
+                      senderName: bubbleSenderLabel,
+                      snippet: snippet.slice(0, 200),
+                    });
+                    setTimeout(() => messageInputRef.current?.focus(), 40);
+                  };
+                  const currentSwipeOffset = swipingMsgId === msg.id ? swipeOffsetX : 0;
 
                   return (
                     <div
                       key={msg.id}
-                      className={`flex items-end gap-2 ${isRight ? 'justify-end' : 'justify-start'}`}
+                      id={`chat-msg-${msg.id}`}
+                      onTouchStart={(e) => {
+                        const t = e.touches[0];
+                        if (!t) return;
+                        swipeTouchRef.current = { msgId: msg.id, startX: t.clientX, startY: t.clientY, active: false };
+                      }}
+                      onTouchMove={(e) => {
+                        const st = swipeTouchRef.current;
+                        if (!st || st.msgId !== msg.id) return;
+                        const t = e.touches[0];
+                        if (!t) return;
+                        const dx = t.clientX - st.startX;
+                        const dy = t.clientY - st.startY;
+                        if (!st.active) {
+                          if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
+                            swipeTouchRef.current = null;
+                            return;
+                          }
+                          if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) {
+                            st.active = true;
+                          }
+                        }
+                        if (st.active) {
+                          // Allow natural swipe right (or gentle left) up to 64px to trigger reply
+                          const clamped = Math.max(-56, Math.min(64, dx));
+                          setSwipingMsgId(msg.id);
+                          setSwipeOffsetX(clamped);
+                        }
+                      }}
+                      onTouchEnd={() => {
+                        const st = swipeTouchRef.current;
+                        if (st && st.msgId === msg.id && Math.abs(swipeOffsetX) >= 42) {
+                          triggerReply();
+                        }
+                        swipeTouchRef.current = null;
+                        setSwipingMsgId(null);
+                        setSwipeOffsetX(0);
+                      }}
+                      onTouchCancel={() => {
+                        swipeTouchRef.current = null;
+                        setSwipingMsgId(null);
+                        setSwipeOffsetX(0);
+                      }}
+                      className={`flex items-end gap-2 transition-colors rounded-xl ${
+                        isRight ? 'justify-end' : 'justify-start'
+                      } ${highlightedMsgId === msg.id ? 'bg-cyan-200/45 py-1 px-1 -mx-1' : ''}`}
                     >
+                      {/* Swipe indicator icon */}
+                      {swipingMsgId === msg.id && Math.abs(currentSwipeOffset) > 18 && (
+                        <div className="self-center w-6 h-6 rounded-full bg-[#243346]/90 text-white flex items-center justify-center shrink-0 shadow-sm">
+                          <CornerUpLeft className="w-3.5 h-3.5" />
+                        </div>
+                      )}
+
                       {/* Left Avatar for received messages */}
                       {isLeft && (
                         <div className="relative w-6.5 h-6.5 rounded-full overflow-hidden bg-slate-300 shrink-0 mb-0.5 shadow-xs border border-white flex items-center justify-center text-[10px] font-bold text-white">
@@ -3655,12 +3776,43 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
 
                       {/* Message Bubble: Right is Green (#dcf8c6), Left is White (bg-white) */}
                       <div
+                        style={
+                          currentSwipeOffset !== 0
+                            ? { transform: `translateX(${currentSwipeOffset}px)`, transition: 'none' }
+                            : { transform: 'translateX(0)', transition: 'transform 160ms ease-out' }
+                        }
                         className={`max-w-[85%] sm:max-w-md md:max-w-lg px-3 py-2 rounded-xl text-[11.5px] sm:text-[12.5px] leading-snug shadow-xs relative group/msg ${
                           isRight
                             ? 'bg-[#dcf8c6] text-slate-950 rounded-br-xs border border-[#c4e8aa]'
                             : 'bg-white text-slate-900 rounded-bl-xs border border-slate-200'
                         }`}
                       >
+                        {/* Quoted Reply Block inside Bubble */}
+                        {msg.replyTo && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const el = document.getElementById(`chat-msg-${msg.replyTo!.id}`);
+                              if (el) {
+                                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                setHighlightedMsgId(msg.replyTo!.id);
+                                setTimeout(() => setHighlightedMsgId((cur) => (cur === msg.replyTo!.id ? null : cur)), 1400);
+                              }
+                            }}
+                            className={`w-full text-left mb-1.5 px-2.5 py-1.5 rounded-lg border-l-[3px] transition-colors cursor-pointer ${
+                              isRight
+                                ? 'bg-black/6 hover:bg-black/10 border-[#128c7e]'
+                                : 'bg-slate-100 hover:bg-slate-200/80 border-cyan-800'
+                            }`}
+                          >
+                            <div className="text-[10px] font-bold text-[#128c7e] truncate">
+                              {msg.replyTo.sender === (isOwner ? 'festus' : 'visitor') ? 'You' : msg.replyTo.senderName}
+                            </div>
+                            <p className="text-[10.5px] text-slate-700 line-clamp-2 leading-snug break-words">
+                              {msg.replyTo.snippet}
+                            </p>
+                          </button>
+                        )}
                         {/* Inline Message Edit Interface (Active user only) */}
                         {editingMessageId === msg.id ? (
                           <div className="py-1 min-w-[210px] sm:min-w-[280px] space-y-2">
@@ -3780,18 +3932,18 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                                       </div>
                                     </div>
 
-                                    {/* Download / View Button */}
+                                    {/* Download Icon Button */}
                                     {att.url ? (
                                       <a
                                         href={att.url}
                                         download={att.name}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="text-[10px] bg-[#243346] hover:bg-[#1a2533] text-white font-bold px-2.5 py-1 rounded-lg shadow-2xs shrink-0 flex items-center gap-1 cursor-pointer transition-colors"
+                                        className="w-7 h-7 bg-[#243346] hover:bg-[#1a2533] text-white rounded-lg shadow-2xs shrink-0 inline-flex items-center justify-center cursor-pointer transition-colors"
                                         title={`Download ${att.name}`}
+                                        aria-label={`Download ${att.name}`}
                                       >
-                                        <Download className="w-3 h-3" />
-                                        <span>Download</span>
+                                        <Download className="w-3.5 h-3.5" />
                                       </a>
                                     ) : (
                                       <span className="text-[10px] text-[#243346] font-bold bg-white/80 px-1.5 py-0.5 rounded shadow-xs shrink-0">
@@ -3829,6 +3981,19 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                             >
                               ✓
                             </span>
+                          )}
+
+                          {/* Desktop / Tap Reply Button */}
+                          {editingMessageId !== msg.id && (
+                            <button
+                              type="button"
+                              onClick={triggerReply}
+                              className="opacity-65 sm:opacity-0 sm:group-hover/msg:opacity-100 p-0.5 hover:bg-black/10 rounded text-slate-500 hover:text-slate-800 transition-opacity cursor-pointer inline-flex items-center justify-center"
+                              title="Reply to message"
+                              aria-label="Reply to message"
+                            >
+                              <CornerUpLeft className="w-2.5 h-2.5 stroke-[1.75]" />
+                            </button>
                           )}
 
                           {/* Clean Inline Edit Button (Strictly for messages sent by the active user; NO delete feature) */}
@@ -3872,7 +4037,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                 )}
               </div>
 
-              {/* FLOATING QUICK SCROLL TO BOTTOM BUTTON (Appears only when user scrolled up) */}
+              {/* FLOATING QUICK SCROLL TO BOTTOM BUTTON (Icon only) */}
               {isUserScrolledUp && (!isOwner || (isOwnerChatSelected && !isMobileListOpen && activeConversation.id !== 'inbox-empty')) && (
                 <button
                   type="button"
@@ -3881,11 +4046,11 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                     setIsUserScrolledUp(false);
                     scrollToBottom('smooth', true);
                   }}
-                  className="absolute bottom-20 right-4 sm:right-6 z-30 px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-slate-950 text-white shadow-xl border border-cyan-500/60 flex items-center gap-1.5 text-xs font-semibold backdrop-blur-xs transition-all cursor-pointer animate-fade-in hover:scale-105 active:scale-95"
-                  title="Scroll down to latest messages"
+                  className="absolute bottom-20 right-4 sm:right-6 z-30 w-9 h-9 rounded-full bg-[#243346]/92 hover:bg-[#1a2533] text-white shadow-lg border border-white/20 flex items-center justify-center backdrop-blur-xs transition-all cursor-pointer hover:scale-105 active:scale-95"
+                  title="Scroll to latest messages"
+                  aria-label="Scroll to latest messages"
                 >
-                  <ArrowDown className="w-3.5 h-3.5 text-cyan-400" />
-                  <span className="text-[11px]">Latest Messages</span>
+                  <ArrowDown className="w-4 h-4 text-white" />
                 </button>
               )}
 
@@ -3894,6 +4059,33 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
               {/* ======================================================== */}
               {(!isOwner || (isOwnerChatSelected && !isMobileListOpen && activeConversation.id !== 'inbox-empty')) && (
               <div className="sticky bottom-0 left-0 right-0 z-30 w-full shrink-0 bg-[#f0f2f5] border-t border-[#b8c6d4] pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-3px_12px_rgba(0,0,0,0.08)]">
+                {/* QUOTED REPLY BANNER (WhatsApp-style preview card above input bar) */}
+                {replyingTo && (
+                  <div className="px-2.5 pt-2">
+                    <div className="relative rounded-2xl bg-[#243346] text-white pl-3.5 pr-8 py-2 shadow-md border border-white/10 overflow-hidden">
+                      <span
+                        className="absolute left-0 top-0 bottom-0 w-1 bg-white"
+                        aria-hidden="true"
+                      />
+                      <div className="text-[11.5px] font-bold text-white leading-tight truncate">
+                        {replyingTo.sender === (isOwner ? 'festus' : 'visitor') ? 'You' : replyingTo.senderName}
+                      </div>
+                      <p className="text-[11px] text-slate-200 line-clamp-2 leading-snug mt-0.5 break-words">
+                        {replyingTo.snippet}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setReplyingTo(null)}
+                        className="absolute top-1.5 right-2 p-1 rounded-full hover:bg-white/15 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                        title="Cancel reply"
+                        aria-label="Cancel reply"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* ATTACHMENTS PREVIEW QUEUE */}
                 {attachedFiles.length > 0 && (
                   <div className="px-3 py-1.5 bg-[#e2e8f0] border-b border-slate-300 flex items-center gap-2 overflow-x-auto text-xs">
@@ -4009,6 +4201,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                       {/* Message Input Box with Engineering Symbol Picker */}
                       <div className="flex-1 relative">
                         <input
+                          ref={messageInputRef}
                           type="text"
                           placeholder={
                             isOwner
@@ -4475,10 +4668,11 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                 <a
                   href={selectedChatImage}
                   download="shared_image.png"
-                  className="px-4 py-2 rounded-xl bg-[#243346] hover:bg-[#1a2533] text-white text-xs font-bold flex items-center gap-1.5 shadow-md cursor-pointer transition-colors"
+                  aria-label="Download image"
+                  title="Download image"
+                  className="w-9 h-9 rounded-xl bg-[#243346] hover:bg-[#1a2533] text-white flex items-center justify-center shadow-md cursor-pointer transition-colors"
                 >
                   <Download className="w-4 h-4" />
-                  <span>Download Image</span>
                 </a>
                 <button
                   onClick={() => setSelectedChatImage(null)}

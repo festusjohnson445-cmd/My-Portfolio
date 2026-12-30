@@ -246,11 +246,11 @@ const ZoomSheetFrame: React.FC<{ zoomPct: number; children: React.ReactNode }> =
   zoomPct,
   children,
 }) => {
-  const scale = Math.max(0.65, Math.min(1.4, zoomPct / 100));
+  const scale = Math.max(0.6, Math.min(1.4, zoomPct / 100));
   return (
-    <div className="w-full overflow-x-auto flex justify-center">
+    <div className="w-full overflow-x-auto flex justify-center py-1 [-webkit-overflow-scrolling:touch]">
       <div
-        className="flex flex-col items-center gap-5 w-full max-w-[794px]"
+        className="flex flex-col items-center gap-5 w-full max-w-[794px] origin-top"
         style={{ zoom: scale } as React.CSSProperties}
       >
         {children}

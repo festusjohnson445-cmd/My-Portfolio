@@ -859,9 +859,11 @@ export const DocumentWorkspaceView: React.FC = () => {
                         <button
                           type="button"
                           onClick={handleRemovePassportPhoto}
-                          className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap"
+                          aria-label="Remove passport photo"
+                          title="Remove passport photo"
+                          className="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 hover:text-rose-900 inline-flex items-center justify-center cursor-pointer shrink-0 transition-colors"
                         >
-                          Remove
+                          <X className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
@@ -996,10 +998,10 @@ export const DocumentWorkspaceView: React.FC = () => {
               className="lg:col-span-6 lg:sticky lg:top-20 space-y-2.5"
             >
               {/* Single-Row Preview Bar (Zoom, Text Size, Aspect Ratio, Print View, Reset) */}
-              <div className="p-2 rounded-xl bg-white border border-[#b8c6d4] flex items-center justify-between gap-2 text-xs font-serif">
+              <div className="p-2 sm:px-3 rounded-xl bg-white border border-[#b8c6d4] shadow-2xs flex items-center justify-between gap-2 text-xs font-serif">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <FileText className="w-4 h-4 text-cyan-800 shrink-0" />
-                  <span className="font-bold text-slate-900 truncate">
+                  <FileText className="w-3.5 h-3.5 text-cyan-800 shrink-0" />
+                  <span className="font-bold text-slate-900 truncate text-[11.5px]">
                     {activeMeta.label} ·{' '}
                     {CAREER_STUDIO_TEMPLATE_META.find(
                       (t) => t.id === getPayloadTemplateId(committedPreviewPayload)
@@ -1081,7 +1083,7 @@ export const DocumentWorkspaceView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-2 sm:p-4 rounded-2xl bg-slate-200/70 border border-[#b8c6d4] overflow-x-auto">
+              <div className="p-2.5 sm:p-4 rounded-2xl bg-[#dbe3ed]/90 border border-[#b0bece] shadow-inner overflow-x-auto">
                 <DocumentA4Preview
                   payload={committedPreviewPayload}
                   zoomPct={zoomPct}

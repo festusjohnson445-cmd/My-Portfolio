@@ -1,5 +1,5 @@
 import { createClient, SupabaseClient, User, Session } from '@supabase/supabase-js';
-import { serializeMessagePayload } from './audioUtils';
+import { serializeMessagePayload, MessageReplyRef } from './audioUtils';
 
 // ============================================================================
 // 1. SUPABASE CLIENT INITIALIZATION & CONFIGURATION
@@ -1987,6 +1987,7 @@ export async function saveMessageAndConversationToSupabase(params: {
     status: 'seen' | 'unseen';
     attachments?: any[];
     voiceNote?: any;
+    replyTo?: MessageReplyRef;
   };
   conversationMetadata?: {
     defaultLabel?: string;
@@ -2058,14 +2059,16 @@ export async function saveMessageAndConversationToSupabase(params: {
   try {
     const hasVoiceNote = Boolean(message.voiceNote && message.voiceNote.url);
     const hasAttachments = Array.isArray(message.attachments) && message.attachments.length > 0;
+    const hasReplyTo = Boolean(message.replyTo && message.replyTo.id && message.replyTo.snippet);
 
-    // Crucial: Serialize attachments, voice note, and text so all clients and devices
+    // Crucial: Serialize attachments, voice note, replyTo, and text so all clients and devices
     // can unpack the complete rich media payload from content
-    const serializedContent = (hasAttachments || hasVoiceNote)
+    const serializedContent = (hasAttachments || hasVoiceNote || hasReplyTo)
       ? serializeMessagePayload({
           text: message.text,
           attachments: message.attachments,
           voiceNote: message.voiceNote,
+          replyTo: message.replyTo,
         })
       : (message.text || lastSnippet);
 
@@ -2093,9 +2096,11 @@ export async function saveMessageAndConversationToSupabase(params: {
           sender_id: isOwnerSender ? ownerId : vId,
           receiver_id: isOwnerSender ? vId : ownerId,
           conversation_id: targetConvId,
+          content: serializedContent,
           status: message.status || 'unseen',
           voiceNote: message.voiceNote,
           voice_note: message.voiceNote,
+          replyTo: message.replyTo,
           created_at: nowIso,
         },
       });
@@ -2996,7 +3001,7 @@ export async function fetchUserDocumentReadingState(
         scrollRatio: Math.max(0, Math.min(1, Number(data.scroll_ratio) || 0)),
         scrollY: Math.max(0, Number(data.scroll_y) || 0),
         zoom: Math.max(0.5, Math.min(2.5, Number(data.zoom) || 1)),
-        viewMode: data.view_mode === 'continuous' ? 'continuous' : 'paginated',
+        viewMode: data.view_mode === 'paginated' ? 'paginated' : 'continuous',
         bookmarks: Array.isArray(data.bookmarks) ? data.bookmarks : [],
         highlights: Array.isArray(data.highlights) ? data.highlights : [],
         annotations: Array.isArray(data.annotations) ? data.annotations : [],
@@ -3050,7 +3055,7 @@ export async function saveUserDocumentReadingState(
     scrollRatio: Math.max(0, Math.min(1, Number(state.scrollRatio) || 0)),
     scrollY: Math.max(0, Number(state.scrollY) || 0),
     zoom: Math.max(0.5, Math.min(2.5, Number(state.zoom) || 1)),
-    viewMode: state.viewMode === 'continuous' ? 'continuous' : 'paginated',
+    viewMode: state.viewMode === 'paginated' ? 'paginated' : 'continuous',
     bookmarks: Array.isArray(state.bookmarks) ? state.bookmarks : [],
     highlights: Array.isArray(state.highlights) ? state.highlights : [],
     annotations: Array.isArray(state.annotations) ? state.annotations : [],

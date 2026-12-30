@@ -610,7 +610,7 @@ export const DEFAULT_BUILT_IN_PROFILE_SECTIONS: BuiltInProfileSectionConfig[] = 
   { id: 'experience', label: 'Experience & Career', visible: true },
   { id: 'publications', label: 'Research & Publications', visible: true },
   { id: 'achievements', label: 'Achievements, Awards & Skills', visible: true },
-  { id: 'credentials', label: 'Verified Documents & Credentials', visible: true },
+  { id: 'credentials', label: 'Verified Documents', visible: true },
   { id: 'followMe', label: 'Follow Me', visible: true },
 ];
 

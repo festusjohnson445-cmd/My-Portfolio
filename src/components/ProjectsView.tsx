@@ -851,9 +851,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           )}
 
           {selectedProject.mainContent && selectedProject.mainContent.trim() && (
-            <div className="w-full p-4 sm:p-5 rounded-xl bg-white border border-[#cbd5e1] shadow-2xs space-y-2">
+            <div className="w-full p-4 sm:p-7 rounded-2xl bg-white border border-[#cbd5e1] shadow-2xs space-y-2.5">
               <div
-                className="fesline-rich-project max-w-full overflow-x-hidden space-y-2 text-xs sm:text-sm text-slate-800 leading-relaxed font-serif break-words [&_h1]:text-lg [&_h1]:font-bold [&_h1]:text-slate-950 [&_h1]:pt-2 [&_h1]:pb-1 [&_h1]:border-b [&_h1]:border-slate-200 [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-slate-950 [&_h2]:pt-2 [&_h2]:pb-1 [&_h2]:border-b [&_h2]:border-slate-200 [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-slate-950 [&_h3]:pt-1.5 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:space-y-1 [&_blockquote]:border-y [&_blockquote]:border-slate-200 [&_blockquote]:py-2 [&_blockquote]:italic [&_blockquote]:text-slate-700 [&_pre]:p-3 [&_pre]:rounded-lg [&_pre]:bg-slate-50 [&_pre]:border [&_pre]:border-slate-200 [&_pre]:overflow-x-auto [&_pre]:font-mono [&_pre]:text-[11px] [&_a]:text-cyan-800 [&_a]:underline [&_hr]:my-3 [&_hr]:border-slate-200"
+                className="fesline-rich-project max-w-full overflow-x-hidden space-y-3 text-[13.5px] sm:text-[15px] text-slate-800 leading-[1.72] font-serif break-words [&_p]:mb-2.5 [&_h1]:text-xl [&_h1]:sm:text-2xl [&_h1]:font-bold [&_h1]:text-slate-950 [&_h1]:pt-3 [&_h1]:pb-1.5 [&_h1]:border-b [&_h1]:border-slate-200 [&_h1]:leading-tight [&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-slate-950 [&_h2]:pt-3 [&_h2]:pb-1.5 [&_h2]:border-b [&_h2]:border-slate-200 [&_h2]:leading-snug [&_h3]:text-base [&_h3]:font-bold [&_h3]:text-slate-900 [&_h3]:pt-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-1.5 [&_ul]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:space-y-1.5 [&_ol]:my-2 [&_blockquote]:border-l-4 [&_blockquote]:border-cyan-800 [&_blockquote]:bg-slate-50/80 [&_blockquote]:pl-4 [&_blockquote]:pr-3 [&_blockquote]:py-2.5 [&_blockquote]:my-3 [&_blockquote]:rounded-r-lg [&_blockquote]:italic [&_blockquote]:text-slate-700 [&_pre]:p-3.5 [&_pre]:rounded-xl [&_pre]:bg-slate-50 [&_pre]:border [&_pre]:border-slate-200 [&_pre]:overflow-x-auto [&_pre]:font-mono [&_pre]:text-[11.5px] [&_a]:text-cyan-800 [&_a]:underline [&_a]:underline-offset-2 [&_hr]:my-4 [&_hr]:border-slate-200 [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 [&_img]:my-3"
                 dangerouslySetInnerHTML={{
                   __html: sanitizeArticleHtml(
                     isRichHtmlContent(selectedProject.mainContent)
@@ -870,46 +870,46 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             selectedProject.objectives ||
             selectedProject.methodology ||
             selectedProject.results) && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {selectedProject.overview && (
-                <div className="w-full p-4 rounded-xl bg-[#edf2f8]/65 border border-[#b8c6d4] shadow-2xs space-y-1.5">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-950 text-center border-b border-[#cbd5e1] pb-1.5">
+                <div className="w-full p-4 sm:p-5 rounded-xl bg-[#edf2f8]/75 border border-[#b8c6d4] shadow-2xs space-y-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-wider text-cyan-950 text-center border-b border-[#cbd5e1] pb-1.5">
                     Overview
                   </h2>
-                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line text-justify">
+                  <p className="text-[13px] text-slate-800 leading-[1.68] whitespace-pre-line text-left">
                     {selectedProject.overview}
                   </p>
                 </div>
               )}
 
               {selectedProject.objectives && (
-                <div className="w-full p-4 rounded-xl bg-[#edf2f8]/65 border border-[#b8c6d4] shadow-2xs space-y-1.5">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-950 text-center border-b border-[#cbd5e1] pb-1.5">
+                <div className="w-full p-4 sm:p-5 rounded-xl bg-[#edf2f8]/75 border border-[#b8c6d4] shadow-2xs space-y-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-wider text-cyan-950 text-center border-b border-[#cbd5e1] pb-1.5">
                     Objectives
                   </h2>
-                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line text-justify">
+                  <p className="text-[13px] text-slate-800 leading-[1.68] whitespace-pre-line text-left">
                     {selectedProject.objectives}
                   </p>
                 </div>
               )}
 
               {selectedProject.methodology && (
-                <div className="w-full p-4 rounded-xl bg-[#edf2f8]/65 border border-[#b8c6d4] shadow-2xs space-y-1.5">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-950 text-center border-b border-[#cbd5e1] pb-1.5">
+                <div className="w-full p-4 sm:p-5 rounded-xl bg-[#edf2f8]/75 border border-[#b8c6d4] shadow-2xs space-y-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-wider text-cyan-950 text-center border-b border-[#cbd5e1] pb-1.5">
                     Methodology
                   </h2>
-                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line text-justify">
+                  <p className="text-[13px] text-slate-800 leading-[1.68] whitespace-pre-line text-left">
                     {selectedProject.methodology}
                   </p>
                 </div>
               )}
 
               {selectedProject.results && (
-                <div className="w-full p-4 rounded-xl bg-[#edf2f8]/65 border border-[#b8c6d4] shadow-2xs space-y-1.5">
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-cyan-950 text-center border-b border-[#cbd5e1] pb-1.5">
+                <div className="w-full p-4 sm:p-5 rounded-xl bg-[#edf2f8]/75 border border-[#b8c6d4] shadow-2xs space-y-2">
+                  <h2 className="text-[11.5px] font-bold uppercase tracking-wider text-cyan-950 text-center border-b border-[#cbd5e1] pb-1.5">
                     Results &amp; Findings
                   </h2>
-                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line text-justify">
+                  <p className="text-[13px] text-slate-800 leading-[1.68] whitespace-pre-line text-left">
                     {selectedProject.results}
                   </p>
                 </div>

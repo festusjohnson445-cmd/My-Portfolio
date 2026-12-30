@@ -365,6 +365,13 @@ export async function generateDemoVoiceNote(durationSec = 6, label = 'Audio Note
   });
 }
 
+export interface MessageReplyRef {
+  id: string;
+  sender: 'visitor' | 'festus';
+  senderName: string;
+  snippet: string;
+}
+
 /**
  * Format a unified message payload into a structured string for safe cross-platform persistence in Supabase
  */
@@ -374,12 +381,14 @@ export function serializeMessagePayload(params: {
   voiceNote?: { url: string; duration: number };
   is_edited?: boolean;
   edited_at?: string;
+  replyTo?: MessageReplyRef;
 }): string {
-  const { text = '', attachments, voiceNote, is_edited, edited_at } = params;
+  const { text = '', attachments, voiceNote, is_edited, edited_at, replyTo } = params;
   const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
   const hasVoice = Boolean(voiceNote && voiceNote.url);
+  const hasReply = Boolean(replyTo && replyTo.id && replyTo.snippet);
 
-  if (!hasAttachments && !hasVoice && !is_edited) {
+  if (!hasAttachments && !hasVoice && !is_edited && !hasReply) {
     return text || '';
   }
 
@@ -394,6 +403,7 @@ export function serializeMessagePayload(params: {
       : undefined,
     is_edited: is_edited || undefined,
     edited_at: edited_at || undefined,
+    replyTo: hasReply ? replyTo : undefined,
   })}`;
 }
 
@@ -413,12 +423,20 @@ export function parseMessagePayload(
   existingVoiceNote?: any,
   existingAttachments?: any,
   existingIsEdited?: boolean
-): { text: string; voiceNote?: { url: string; duration: number }; attachments?: any[]; is_edited?: boolean; edited_at?: string } {
+): {
+  text: string;
+  voiceNote?: { url: string; duration: number };
+  attachments?: any[];
+  is_edited?: boolean;
+  edited_at?: string;
+  replyTo?: MessageReplyRef;
+} {
   let attachments = Array.isArray(existingAttachments) && existingAttachments.length > 0 ? existingAttachments : undefined;
   let voiceNote: { url: string; duration: number } | undefined = undefined;
   let text = typeof content === 'string' ? content : '';
   let is_edited: boolean | undefined = existingIsEdited ? true : undefined;
   let edited_at: string | undefined = undefined;
+  let replyTo: MessageReplyRef | undefined = undefined;
 
   // 1. Direct object or JSON string in voice_note column
   if (existingVoiceNote) {
@@ -461,6 +479,14 @@ export function parseMessagePayload(
         }
         if (parsed.edited_at) {
           edited_at = parsed.edited_at;
+        }
+        if (parsed.replyTo && typeof parsed.replyTo === 'object' && parsed.replyTo.id && parsed.replyTo.snippet) {
+          replyTo = {
+            id: String(parsed.replyTo.id),
+            sender: parsed.replyTo.sender === 'festus' ? 'festus' : 'visitor',
+            senderName: String(parsed.replyTo.senderName || (parsed.replyTo.sender === 'festus' ? 'Festus' : 'Visitor')),
+            snippet: String(parsed.replyTo.snippet).slice(0, 220),
+          };
         }
       }
     } catch {}
@@ -506,7 +532,7 @@ export function parseMessagePayload(
     text = '';
   }
 
-  return { text, voiceNote, attachments, is_edited, edited_at };
+  return { text, voiceNote, attachments, is_edited, edited_at, replyTo };
 }
 
 /**

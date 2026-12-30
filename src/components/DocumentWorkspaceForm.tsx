@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import {
   CertificationEntry,
   ContactHeaderBlock,
@@ -22,7 +22,7 @@ interface DocumentWorkspaceFormProps {
 }
 
 const inputCls =
-  'w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#b8c6d4] bg-[#f8fafc] text-slate-900 placeholder:text-slate-400 text-xs focus:outline-none focus:ring-2 focus:ring-cyan-700 focus:bg-white font-serif';
+  'w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-[#b0bece] bg-white text-slate-900 placeholder:text-slate-400 text-xs focus:outline-none focus:ring-2 focus:ring-cyan-800/30 focus:border-cyan-800 transition-colors font-serif';
 
 const textareaCls = `${inputCls} leading-relaxed resize-y`;
 
@@ -144,10 +144,11 @@ const ExperienceListEditor: React.FC<{
             <button
               type="button"
               onClick={() => onChange(items.filter((x) => x.id !== item.id))}
-              className="inline-flex items-center gap-1 text-[10.5px] text-rose-600 hover:text-rose-800 font-semibold cursor-pointer"
+              aria-label="Remove"
+              title="Remove"
+              className="w-6 h-6 inline-flex items-center justify-center rounded-md text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
             >
-              <Trash2 className="w-3 h-3" />
-              <span>Remove</span>
+              <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
@@ -241,10 +242,11 @@ const EducationListEditor: React.FC<{
           <button
             type="button"
             onClick={() => onChange(items.filter((x) => x.id !== item.id))}
-            className="inline-flex items-center gap-1 text-[10.5px] text-rose-600 hover:text-rose-800 font-semibold cursor-pointer"
+            aria-label="Remove"
+            title="Remove"
+            className="w-6 h-6 inline-flex items-center justify-center rounded-md text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
           >
-            <Trash2 className="w-3 h-3" />
-            <span>Remove</span>
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -383,10 +385,11 @@ const CertificationListEditor: React.FC<{
           <button
             type="button"
             onClick={() => onChange(items.filter((x) => x.id !== c.id))}
-            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded cursor-pointer shrink-0"
+            className="w-7 h-7 inline-flex items-center justify-center text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-md cursor-pointer shrink-0 transition-colors"
             title="Remove certification"
+            aria-label="Remove certification"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -421,10 +424,11 @@ const ProjectListEditor: React.FC<{
           <button
             type="button"
             onClick={() => onChange(items.filter((x) => x.id !== proj.id))}
-            className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-800 text-[10.5px] font-semibold cursor-pointer"
+            aria-label="Remove"
+            title="Remove"
+            className="w-6 h-6 inline-flex items-center justify-center rounded-md text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
           >
-            <Trash2 className="w-3 h-3" />
-            <span>Remove</span>
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -542,10 +546,11 @@ const RefereeListEditor: React.FC<{
           <button
             type="button"
             onClick={() => onChange(items.filter((x) => x.id !== ref.id))}
-            className="p-1.5 text-rose-600 cursor-pointer shrink-0"
+            className="w-7 h-7 inline-flex items-center justify-center text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-md cursor-pointer shrink-0 transition-colors"
             title="Remove referee"
+            aria-label="Remove referee"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -973,9 +978,11 @@ export const DocumentWorkspaceForm: React.FC<DocumentWorkspaceFormProps> = ({
                           },
                         })
                       }
-                      className="p-1.5 text-rose-600 cursor-pointer shrink-0"
+                      className="w-7 h-7 inline-flex items-center justify-center rounded-md text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+                      aria-label="Remove language"
+                      title="Remove"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ))}
@@ -1465,9 +1472,11 @@ export const DocumentWorkspaceForm: React.FC<DocumentWorkspaceFormProps> = ({
                           },
                         })
                       }
-                      className="text-rose-600 text-[10.5px] font-semibold cursor-pointer"
+                      className="w-6 h-6 inline-flex items-center justify-center rounded-md text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+                      aria-label="Remove publication"
+                      title="Remove"
                     >
-                      Remove
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                   <textarea
@@ -2960,9 +2969,11 @@ export const DocumentWorkspaceForm: React.FC<DocumentWorkspaceFormProps> = ({
                         },
                       })
                     }
-                    className="text-rose-600 text-[10.5px] font-semibold cursor-pointer"
+                    className="w-6 h-6 inline-flex items-center justify-center rounded-md text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+                    aria-label="Remove milestone"
+                    title="Remove"
                   >
-                    Remove
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -3259,9 +3270,11 @@ export const DocumentWorkspaceForm: React.FC<DocumentWorkspaceFormProps> = ({
                         },
                       })
                     }
-                    className="text-rose-600 text-[10.5px] font-semibold cursor-pointer"
+                    className="w-6 h-6 inline-flex items-center justify-center rounded-md text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+                    aria-label="Remove term"
+                    title="Remove"
                   >
-                    Remove
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <input
