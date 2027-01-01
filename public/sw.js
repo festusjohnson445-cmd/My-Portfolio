@@ -94,7 +94,9 @@ self.addEventListener('install', (event) => {
             }
           })
         );
-      } catch {}
+      } catch {
+        // Ignore transient precache errors so SW installation still succeeds
+      }
       try {
         const manifestCache = await caches.open(MANIFEST_CACHE);
         const manifestResp = await fetch('/site.webmanifest', { cache: 'reload' });
@@ -155,7 +157,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strictly ignore cross-origin requests, API routes, Vite dev internals, and sw.js
+  // Strictly ignore cross-origin requests, API routes, Vite dev internals, and external storage
   if (url.origin !== self.location.origin) return;
   const path = url.pathname;
   if (
@@ -208,13 +210,10 @@ self.addEventListener('fetch', (event) => {
           return netResp;
         } catch {
           const cached = await cache.match(path);
-          return (
-            cached ||
-            new Response('{}', {
-              status: 503,
-              headers: { 'Content-Type': 'application/manifest+json; charset=utf-8' },
-            })
-          );
+          return cached || new Response('{}', {
+            status: 503,
+            headers: { 'Content-Type': 'application/manifest+json; charset=utf-8' },
+          });
         }
       })()
     );
