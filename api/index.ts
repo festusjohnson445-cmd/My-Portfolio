@@ -128,13 +128,13 @@ export default async function handler(req: any, res: any) {
       const { meta, origin } = await resolveRequestSeoMetadata(req);
       const html = injectSeoMetaIntoHtml(rawHtml, meta, origin);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
       res.status(200).send(html);
       return;
     } catch (seoErr) {
       console.error('[Vercel SEO Injection Fallback]:', seoErr);
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+      res.setHeader('Cache-Control', 'no-cache');
       res.status(200).send(rawHtml);
       return;
     }

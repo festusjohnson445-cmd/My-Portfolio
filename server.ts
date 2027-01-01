@@ -3116,7 +3116,7 @@ function setStaticAssetHeaders(res: express.Response, filePath: string) {
     res.setHeader('Content-Type', 'image/x-icon');
     res.setHeader('Cache-Control', 'public, max-age=604800');
   } else if (filePath.endsWith('.html')) {
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Cache-Control', 'no-cache');
   } else if (filePath.includes(`${path.sep}dist${path.sep}assets${path.sep}`)) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   } else {
@@ -3133,7 +3133,7 @@ async function sendSeoInjectedHtml(
   const html = injectSeoMetaIntoHtml(rawTemplate, meta, origin);
   res.status(200);
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=0, must-revalidate');
+  res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
   res.send(html);
 }
 
@@ -3168,7 +3168,6 @@ if (process.env.VERCEL === '1') {
       console.error('[Vercel SSR SEO Fallback]:', err);
       if (!res.headersSent) {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
         res.status(200).send(readBuiltHtmlTemplate());
       }
     }
@@ -3180,7 +3179,6 @@ if (process.env.VERCEL === '1') {
     console.error('[Vercel Non-API Error Fallback]:', err);
     if (res.headersSent) return;
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     res.status(200).send(readBuiltHtmlTemplate());
   });
 }

@@ -94,9 +94,7 @@ self.addEventListener('install', (event) => {
             }
           })
         );
-      } catch {
-        // Ignore transient precache errors so SW installation still succeeds
-      }
+      } catch {}
       try {
         const manifestCache = await caches.open(MANIFEST_CACHE);
         const manifestResp = await fetch('/site.webmanifest', { cache: 'reload' });
@@ -157,7 +155,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strictly ignore cross-origin requests, API routes, Vite dev internals, and external storage
   if (url.origin !== self.location.origin) return;
   const path = url.pathname;
   if (
@@ -171,7 +168,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. Brand icons & favicons: stale-while-revalidate for instant logo rendering
+  // Brand icons & favicons: stale-while-revalidate for instant logo rendering
   if (ICON_SET.has(path)) {
     event.respondWith(
       (async () => {
@@ -197,7 +194,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Web app manifest: network-first so icon/manifest updates propagate promptly
+  // Web app manifest: network-first so icon/manifest updates propagate promptly
   if (path === '/site.webmanifest') {
     event.respondWith(
       (async () => {
@@ -210,17 +207,20 @@ self.addEventListener('fetch', (event) => {
           return netResp;
         } catch {
           const cached = await cache.match(path);
-          return cached || new Response('{}', {
-            status: 503,
-            headers: { 'Content-Type': 'application/manifest+json; charset=utf-8' },
-          });
+          return (
+            cached ||
+            new Response('{}', {
+              status: 503,
+              headers: { 'Content-Type': 'application/manifest+json; charset=utf-8' },
+            })
+          );
         }
       })()
     );
     return;
   }
 
-  // 3. Page navigations / reloads: always network-first with no-store so stale HTML never references old chunks
+  // Page navigations: network-first with no-store so launches always load current HTML/chunks
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {
@@ -240,7 +240,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 4. Content-hashed Vite production assets: cache-first, never cache HTML fallback responses
+  // Hashed Vite assets: cache-first, never cache HTML fallback responses
   if (path.startsWith('/assets/')) {
     event.respondWith(
       (async () => {
