@@ -37,11 +37,21 @@ export class ErrorBoundary extends Component<Props, State> {
     this.setState({ errorInfo });
   }
 
+  private isChunkError = (err: Error | null): boolean => {
+    const msg = String(err?.message || '');
+    return /failed to fetch dynamically imported module|importing a module script failed|loading chunk \d+ failed|loading css chunk \d+ failed/i.test(
+      msg
+    );
+  };
+
   private handleQuickReload = () => {
+    try {
+      sessionStorage.removeItem('fesline_chunk_reload_at');
+    } catch {}
     window.location.reload();
   };
 
-  private handleClearStorageAndRepair = () => {
+  private handleClearStorageAndRepair = async () => {
     this.setState({ isRepairing: true, repairStatus: 'Clearing stale cached states...' });
 
     try {
@@ -51,6 +61,7 @@ export class ErrorBoundary extends Component<Props, State> {
         'fesline_chat_draft',
         'fesline_direct_mail_saved_form',
         'fesline_temp_doc_upload',
+        'fesline_chunk_reload_at',
       ];
 
       keysToRemove.forEach((k) => {
@@ -64,11 +75,30 @@ export class ErrorBoundary extends Component<Props, State> {
         localStorage.setItem('fesline_visitor_id', visitorId);
       }
 
-      this.setState({ repairStatus: 'Restoring verified application cache...' });
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        this.setState({ repairStatus: 'Clearing outdated offline assets...' });
+        try {
+          const cacheKeys = await window.caches.keys();
+          await Promise.allSettled(
+            cacheKeys
+              .filter((key) => key.startsWith('fesline-'))
+              .map((key) => window.caches.delete(key))
+          );
+        } catch {}
+      }
+
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        try {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.allSettled(regs.map((reg) => reg.update()));
+        } catch {}
+      }
+
+      this.setState({ repairStatus: 'Restoring latest application version...' });
 
       setTimeout(() => {
-        window.location.href = '/';
-      }, 700);
+        window.location.replace('/');
+      }, 450);
     } catch {
       window.location.reload();
     }
@@ -81,6 +111,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
+      const isChunk = this.isChunkError(this.state.error);
       return (
         <div className="min-h-screen w-full bg-[#0f172a] text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 font-sans">
           <div className="max-w-xl w-full bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
@@ -91,10 +122,10 @@ export class ErrorBoundary extends Component<Props, State> {
               </div>
               <div>
                 <span className="text-[11px] font-bold text-amber-400 uppercase tracking-widest block font-mono">
-                  SYSTEM RECOVERY &amp; ERROR HANDLING
+                  {isChunk ? 'APP UPDATE DETECTED' : 'SYSTEM RECOVERY & ERROR HANDLING'}
                 </span>
                 <h1 className="text-xl sm:text-2xl font-bold font-serif text-white tracking-tight">
-                  Application Error Handler
+                  {isChunk ? 'Refresh to Load Latest Version' : 'Application Error Handler'}
                 </h1>
               </div>
             </div>
@@ -102,7 +133,9 @@ export class ErrorBoundary extends Component<Props, State> {
             {/* Description */}
             <div className="space-y-2 text-xs sm:text-sm text-slate-300 leading-relaxed">
               <p>
-                An unexpected interface issue was caught by the system error handler. Your database records, verified profile, and uploaded documents are safely persisted.
+                {isChunk
+                  ? 'A newer version of Fesline was deployed while this tab was open. Reload to fetch the updated files cleanly.'
+                  : 'An unexpected interface issue was caught by the system error handler. Your database records, verified profile, and uploaded documents are safely persisted.'}
               </p>
               {this.state.error && (
                 <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 font-mono text-[11px] text-rose-300 break-all">

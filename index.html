@@ -5,15 +5,91 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover, interactive-widget=resizes-content" />
 
     <!-- Primary Browser Tab Icon, Apple Touch Icon & Web App Manifest (Fesline Icon Suite) -->
+    <link rel="preload" as="image" href="/icon-192.png" fetchpriority="high" />
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
     <link rel="shortcut icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#061938" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="application-name" content="Fesline" />
     <meta name="apple-mobile-web-app-title" content="Fesline" />
+
+    <!-- Apply saved color mode before first paint to prevent light/dark reload flash -->
+    <script>
+      try {
+        if (localStorage.getItem('fesline_user_color_mode') === 'dark') {
+          document.documentElement.classList.add('user-dark-mode', 'dark');
+        }
+      } catch (e) {}
+    </script>
+
+    <!-- Instant Frame-1 Brand Splash (automatically replaced when React mounts) -->
+    <style>
+      #fesline-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: radial-gradient(circle at 50% 42%, #0c2b59 0%, #061938 56%, #020b1f 100%);
+        color: #f8fafc;
+        font-family: "Times New Roman", Times, Georgia, serif;
+      }
+      #fesline-boot-splash img {
+        width: 96px;
+        height: 96px;
+        border-radius: 22px;
+        display: block;
+        box-shadow: 0 12px 36px rgba(0, 180, 255, 0.28), 0 0 0 1px rgba(56, 189, 248, 0.22);
+        animation: feslineSplashPulse 1.8s ease-in-out infinite;
+      }
+      #fesline-boot-splash .fesline-splash-title {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: 0.22em;
+        color: #e2e8f0;
+      }
+      #fesline-boot-splash .fesline-splash-bar {
+        width: 96px;
+        height: 2px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: rgba(148, 163, 184, 0.24);
+        position: relative;
+      }
+      #fesline-boot-splash .fesline-splash-bar::after {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 -45%;
+        width: 45%;
+        background: linear-gradient(90deg, transparent, #38bdf8, transparent);
+        animation: feslineSplashSweep 1.15s ease-in-out infinite;
+      }
+      @keyframes feslineSplashPulse {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.035); }
+      }
+      @keyframes feslineSplashSweep {
+        0% { left: -45%; }
+        100% { left: 100%; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #fesline-boot-splash img,
+        #fesline-boot-splash .fesline-splash-bar::after {
+          animation: none;
+        }
+      }
+    </style>
 
     <!-- SEO_META_START -->
     <title>Fesline — Festus Johnson | Mechanical Engineer, CAD Designer &amp; Web Developer</title>
@@ -86,7 +162,13 @@
     <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500;600;700&family=Lato:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,600;0,700;1,400&family=Merriweather:ital,wght@0,400;0,700;1,400&family=Montserrat:ital,wght@0,400;0,600;0,700;1,400&family=Open+Sans:ital,wght@0,400;0,600;0,700;1,400&family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=Poppins:ital,wght@0,400;0,600;0,700;1,400&family=Source+Serif+4:ital,wght@0,400;0,600;0,700;1,400&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet">
   </head>
   <body class="bg-[#d9dee5] text-slate-900 font-serif antialiased selection:bg-slate-400/40 selection:text-slate-950">
-    <div id="root"></div>
+    <div id="root">
+      <div id="fesline-boot-splash" role="status" aria-label="Loading Fesline">
+        <img src="/icon-192.png" alt="Fesline" width="96" height="96" decoding="sync" fetchpriority="high" />
+        <div class="fesline-splash-title">FESLINE</div>
+        <div class="fesline-splash-bar" aria-hidden="true"></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

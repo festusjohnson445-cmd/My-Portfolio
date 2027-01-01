@@ -33,17 +33,25 @@
       ]
     },
     {
-      "source": "/(favicon-16x16|favicon-32x32|apple-touch-icon|icon-192|icon-512)\\.png",
+      "source": "/(favicon-16x16|favicon-32x32|apple-touch-icon|icon-192|icon-512|icon-192-maskable|icon-512-maskable)\\.png",
       "headers": [
         { "key": "Content-Type", "value": "image/png" },
-        { "key": "Cache-Control", "value": "public, max-age=604800" }
+        { "key": "Cache-Control", "value": "public, max-age=604800, stale-while-revalidate=86400" }
       ]
     },
     {
       "source": "/site.webmanifest",
       "headers": [
         { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
-        { "key": "Cache-Control", "value": "public, max-age=86400" }
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Content-Type", "value": "application/javascript; charset=utf-8" },
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" },
+        { "key": "Service-Worker-Allowed", "value": "/" }
       ]
     }
   ],
@@ -57,7 +65,7 @@
       "destination": "/api/index?__vercel_path=/sitemap.xml"
     },
     {
-      "source": "/((?!assets/|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|og-banner\\.jpg|site\\.webmanifest|robots\\.txt).*)",
+      "source": "/((?!assets/|favicon\\.ico|favicon-.*\\.png|apple-touch-icon\\.png|icon-.*\\.png|og-banner\\.jpg|site\\.webmanifest|sw\\.js|robots\\.txt).*)",
       "destination": "/api/index?__vercel_path=/$1"
     }
   ]
