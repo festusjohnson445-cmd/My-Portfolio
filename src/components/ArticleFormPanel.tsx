@@ -188,6 +188,14 @@ export const ArticleFormPanel: React.FC<ArticleFormPanelProps> = ({
             compressionPct: res.compressionPct,
             format: res.format,
             mediaAssetId: res.mediaAssetId,
+            ...(res.storage_provider ? { storage_provider: res.storage_provider } : {}),
+            ...(res.bucket_name ? { bucket_name: res.bucket_name } : {}),
+            ...(res.bucket_key ? { bucket_key: res.bucket_key } : {}),
+            ...(res.mime_type ? { mime_type: res.mime_type } : {}),
+            ...(typeof res.size_bytes === 'number' ? { size_bytes: res.size_bytes } : {}),
+            ...(res.visibility ? { visibility: res.visibility } : {}),
+            ...(res.owner_id !== undefined ? { owner_id: res.owner_id } : {}),
+            ...(res.upload_status ? { upload_status: res.upload_status } : {}),
           } as MediaAssetItem,
           isVideo:
             file.type.startsWith('video/') ||

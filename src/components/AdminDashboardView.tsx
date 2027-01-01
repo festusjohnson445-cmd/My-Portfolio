@@ -2225,9 +2225,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onNaviga
                             for (const f of files) {
                               if (isOptimizableVideo(f)) {
                                 try {
-                                  validateVideoSizeLimit(f);
+                                  const usesR2 = mediaBucket === 'projects' || mediaBucket === 'articles';
+                                  validateVideoSizeLimit(f, usesR2);
                                 } catch (sizeErr: any) {
-                                  setMediaUploadError(sizeErr?.message || `Video exceeds ${MAX_VIDEO_MB} MB maximum limit.`);
+                                  setMediaUploadError(sizeErr?.message || 'Video exceeds the maximum limit.');
                                   setMediaCanRetry(false);
                                   lastFailedMediaFilesRef.current = null;
                                   return;

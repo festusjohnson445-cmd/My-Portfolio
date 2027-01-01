@@ -34,6 +34,7 @@ import {
   resolveRequestOrigin,
   resolveRequestSeoMetadata,
 } from './src/seo/serverMeta.ts';
+import { registerR2Routes } from './server/r2.ts';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -3017,6 +3018,12 @@ app.post('/api/admin/auth/attempt', (req, res) => {
         ? `${postStatus.remainingAttempts} attempt(s) remaining before temporary lockout.`
         : undefined,
   });
+});
+
+// Register Cloudflare R2 presign, multipart, authorized access & delete routes
+registerR2Routes(app, {
+  verifyAdminAal2Request,
+  getTrustedServerSupabaseConfig,
 });
 
 // Global JSON error handler for all /api/* routes so Express never emits HTML 500 pages

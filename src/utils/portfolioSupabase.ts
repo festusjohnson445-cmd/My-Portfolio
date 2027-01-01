@@ -9,6 +9,16 @@ import {
   getSessionAalClaim,
 } from './supabase';
 import { probeLocalFileDuration, setCachedMediaDuration } from './mediaMetadata';
+import {
+  shouldRouteToR2,
+  isVideoFile,
+  isR2BucketKey,
+  uploadFileDirectToR2,
+  cleanupOrphanedR2Object,
+  deleteR2Object,
+  recordR2MediaObjectInSupabase,
+  type R2StorageProvider,
+} from './r2Upload';
 
 // ============================================================================
 // TYPES: PROJECTS, ARTICLES, COMMENTS, PROFILE EXTENSIONS, SITE SETTINGS
@@ -43,6 +53,14 @@ export interface MediaAssetItem {
   optimizedBytes?: number;
   compressionPct?: number;
   format?: string;
+  storage_provider?: R2StorageProvider;
+  bucket_name?: string;
+  bucket_key?: string;
+  mime_type?: string;
+  size_bytes?: number;
+  visibility?: 'public' | 'private';
+  owner_id?: string | null;
+  upload_status?: string;
 }
 
 export interface MediaAssetRecord {
@@ -72,6 +90,14 @@ export interface MediaAssetRecord {
   errorMessage?: string;
   createdAt: string;
   updatedAt?: string;
+  storage_provider?: R2StorageProvider;
+  bucket_name?: string;
+  bucket_key?: string;
+  mime_type?: string;
+  size_bytes?: number;
+  visibility?: 'public' | 'private';
+  owner_id?: string | null;
+  upload_status?: string;
 }
 
 export interface UploadBucketResult {
@@ -96,6 +122,14 @@ export interface UploadBucketResult {
   compressionPct?: number;
   format?: string;
   mediaAssetId?: string;
+  storage_provider?: R2StorageProvider;
+  bucket_name?: string;
+  bucket_key?: string;
+  mime_type?: string;
+  size_bytes?: number;
+  visibility?: 'public' | 'private';
+  owner_id?: string | null;
+  upload_status?: string;
 }
 
 export interface LinkItem {
@@ -966,11 +1000,15 @@ function resolveMaxVideoMb(): number {
 
 export const MAX_VIDEO_MB = resolveMaxVideoMb();
 export const MAX_VIDEO_BYTES = MAX_VIDEO_MB * 1024 * 1024;
+export const MAX_R2_VIDEO_MB = 2048;
+export const MAX_R2_VIDEO_BYTES = MAX_R2_VIDEO_MB * 1024 * 1024;
 
-export function validateVideoSizeLimit(file: File): void {
-  if (file.size > MAX_VIDEO_BYTES) {
+export function validateVideoSizeLimit(file: File, allowLargeR2 = false): void {
+  const limitBytes = allowLargeR2 ? MAX_R2_VIDEO_BYTES : MAX_VIDEO_BYTES;
+  const limitMb = allowLargeR2 ? MAX_R2_VIDEO_MB : MAX_VIDEO_MB;
+  if (file.size > limitBytes) {
     throw new Error(
-      `Video "${file.name}" (${formatBytes(file.size)}) exceeds the ${MAX_VIDEO_MB} MB maximum file size limit. Please trim or export at a lower bitrate (≤ ${MAX_VIDEO_MB} MB) before uploading.`
+      `Video "${file.name}" (${formatBytes(file.size)}) exceeds the ${limitMb} MB maximum file size limit. Please trim or export at a lower bitrate (≤ ${limitMb} MB) before uploading.`
     );
   }
 }
@@ -1418,6 +1456,14 @@ export async function saveMediaAssetRecord(record: MediaAssetRecord): Promise<vo
       mobileUrl: record.mobileUrl,
       av1Urls: record.av1Urls,
       h264Urls: record.h264Urls,
+      ...(record.storage_provider ? { storage_provider: record.storage_provider } : {}),
+      ...(record.bucket_name ? { bucket_name: record.bucket_name } : {}),
+      ...(record.bucket_key ? { bucket_key: record.bucket_key } : {}),
+      ...(record.mime_type ? { mime_type: record.mime_type } : {}),
+      ...(typeof record.size_bytes === 'number' ? { size_bytes: record.size_bytes } : {}),
+      ...(record.visibility ? { visibility: record.visibility } : {}),
+      ...(record.owner_id !== undefined ? { owner_id: record.owner_id } : {}),
+      ...(record.upload_status ? { upload_status: record.upload_status } : {}),
     },
     poster_url: record.posterUrl || null,
     vtt_thumbnails_url: record.vttThumbnailsUrl || null,
@@ -1508,6 +1554,14 @@ export async function fetchMediaAssetsFromSupabase(
           errorMessage: row.error_message || undefined,
           createdAt: row.created_at || new Date().toISOString(),
           updatedAt: row.updated_at,
+          storage_provider: row.storage_provider || fb.storage_provider,
+          bucket_name: row.bucket_name || fb.bucket_name,
+          bucket_key: row.bucket_key || fb.bucket_key,
+          mime_type: row.mime_type || fb.mime_type,
+          size_bytes: typeof row.size_bytes === 'number' ? row.size_bytes : fb.size_bytes,
+          visibility: row.visibility || fb.visibility,
+          owner_id: row.owner_id ?? fb.owner_id,
+          upload_status: row.upload_status || fb.upload_status,
         };
       });
       if (bucket) {
@@ -1576,6 +1630,90 @@ export async function uploadFileToBucket(
   retryJobId?: string
 ): Promise<UploadBucketResult> {
   throwIfAborted(signal);
+
+  // ========================================================================
+  // AUTOMATIC CLOUDFLARE R2 ROUTING FOR PROJECTS & BLOG/ARTICLES
+  // - Any video (any size) -> Cloudflare R2 direct PUT / multipart upload
+  // - Any non-raster file >= 1 MB (PDF, CAD, STEP, STL, DWG, ZIP, etc.) -> R2
+  // - Raster images still optimize via Sharp/Canvas; if optimized result < 1 MB
+  //   it stays on Supabase Storage, and existing Supabase files are untouched.
+  // ========================================================================
+  if (bucket === 'projects' || bucket === 'articles') {
+    const isVideo = isVideoFile(file, file.name) || isOptimizableVideo(file);
+    const isNonRasterR2Candidate =
+      !isOptimizableRasterImage(file) && shouldRouteToR2(file, file.name);
+
+    if (isVideo || isNonRasterR2Candidate) {
+      const r2Section = bucket === 'projects' ? 'projects' : 'blog';
+      const localDurationPromise = isVideo ? probeLocalFileDuration(file) : Promise.resolve(undefined);
+
+      const r2Res = await uploadFileDirectToR2({
+        section: r2Section,
+        file,
+        fileName: file.name,
+        subFolder: folderPrefix || (isVideo ? 'videos' : 'files'),
+        onProgress,
+        signal,
+      });
+
+      const localDur = await localDurationPromise;
+      if (localDur && r2Res.publicUrl) {
+        setCachedMediaDuration(r2Res.publicUrl, localDur);
+      }
+
+      const assetId = `r2_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const mediaType: MediaAssetRecord['mediaType'] = isVideo ? 'video' : 'document';
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+
+      try {
+        await saveMediaAssetRecord({
+          id: assetId,
+          bucket,
+          storagePath: r2Res.metadata.bucket_key,
+          mediaType,
+          fileName: r2Res.fileName,
+          format: ext || (isVideo ? 'mp4' : 'file'),
+          durationSec: localDur,
+          originalBytes: file.size,
+          optimizedBytes: file.size,
+          compressionPct: 0,
+          status: 'completed',
+          primaryUrl: r2Res.publicUrl,
+          ...(isVideo && r2Res.publicUrl ? { h264Urls: { '720p': r2Res.publicUrl } } : {}),
+          createdAt: new Date().toISOString(),
+          ...r2Res.metadata,
+        });
+
+        void recordR2MediaObjectInSupabase({
+          section: r2Section,
+          entityId: assetId,
+          fileName: r2Res.fileName,
+          publicUrl: r2Res.publicUrl,
+          metadata: r2Res.metadata,
+        });
+      } catch (dbErr) {
+        await cleanupOrphanedR2Object(r2Res);
+        throw dbErr;
+      }
+
+      invalidateBucketMediaCache(bucket);
+      onProgress?.(100, `Saved to Cloudflare R2 (${r2Res.fileSize})`);
+      return {
+        publicUrl: r2Res.publicUrl,
+        storagePath: r2Res.metadata.bucket_key,
+        fileName: r2Res.fileName,
+        fileSize: r2Res.fileSize,
+        durationSec: localDur,
+        originalBytes: file.size,
+        optimizedBytes: file.size,
+        compressionPct: 0,
+        format: ext || (isVideo ? 'mp4' : 'file'),
+        ...(isVideo && r2Res.publicUrl ? { h264Urls: { '720p': r2Res.publicUrl } } : {}),
+        mediaAssetId: assetId,
+        ...r2Res.metadata,
+      };
+    }
+  }
 
   // Route Projects & Articles raster images through Sharp multi-format AVIF/WebP/JPEG pipeline
   if ((bucket === 'projects' || bucket === 'articles') && isOptimizableRasterImage(file)) {
@@ -4289,6 +4427,41 @@ export async function listBucketMediaFiles(
       }
     }
 
+    // Merge Cloudflare R2-backed records from media_assets so Admin Dashboard can view, preview & delete them
+    if (Array.isArray(assetRecords) && assetRecords.length > 0) {
+      const seenPaths = new Set(results.map((r) => r.path));
+      for (const rec of assetRecords) {
+        if (
+          rec.storage_provider === 'cloudflare_r2' &&
+          rec.bucket_key &&
+          rec.bucket === bucket &&
+          rec.status === 'completed' &&
+          !seenPaths.has(rec.bucket_key)
+        ) {
+          seenPaths.add(rec.bucket_key);
+          results.push({
+            bucket,
+            name: rec.fileName || rec.bucket_key.split('/').pop() || 'r2-file',
+            path: rec.bucket_key,
+            publicUrl: rec.primaryUrl || '',
+            size: rec.size_bytes || rec.optimizedBytes || rec.originalBytes,
+            mimeType: rec.mime_type,
+            mediaKind:
+              rec.mediaType === 'video'
+                ? 'video'
+                : rec.mediaType === 'image'
+                ? 'image'
+                : inferBucketMediaKind(rec.fileName || '', rec.mime_type),
+            createdAt: rec.createdAt,
+            updatedAt: rec.updatedAt || rec.createdAt,
+            originalBytes: rec.originalBytes,
+            optimizedBytes: rec.optimizedBytes,
+            compressionPct: rec.compressionPct,
+          });
+        }
+      }
+    }
+
     results.sort((a, b) => {
       const ta = new Date(a.createdAt || a.updatedAt || 0).getTime();
       const tb = new Date(b.createdAt || b.updatedAt || 0).getTime();
@@ -4316,8 +4489,18 @@ export async function deleteBucketMediaFile(
 ): Promise<void> {
   const { user } = await getValidatedSession();
   if (!isRealOwnerUser(user)) throw new Error('Owner authentication required.');
-  const { error } = await supabase.storage.from(bucket).remove([storagePath]);
-  if (error) throw new Error(error.message);
+  if (isR2BucketKey(storagePath)) {
+    const ok = await deleteR2Object({ bucketKey: storagePath });
+    if (!ok) {
+      throw new Error('Failed to delete file from Cloudflare R2.');
+    }
+    try {
+      await supabase.from('r2_media_objects').delete().eq('bucket_key', storagePath);
+    } catch {}
+  } else {
+    const { error } = await supabase.storage.from(bucket).remove([storagePath]);
+    if (error) throw new Error(error.message);
+  }
   const current = getCachedBucketMediaFiles(bucket);
   if (current.length > 0) {
     setCachedBucketMediaFiles(

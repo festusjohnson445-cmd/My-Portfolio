@@ -22,6 +22,7 @@ import {
   ListPlus,
   Heart,
   GraduationCap,
+  Play,
 } from 'lucide-react';
 import { isMockDrawingPreview } from '../utils/pdfRenderer';
 import {
@@ -52,6 +53,7 @@ import {
   uploadMaterialToSupabaseBucket,
   uploadMaterialThumbnailToBucket,
   saveMaterialToSupabaseTable,
+  approveMaterialInSupabaseTable,
   fetchMaterialsFromSupabaseTableWithStatus,
   deleteMaterialFromSupabaseBucket,
   deleteMaterialFromSupabaseTable,
@@ -63,6 +65,16 @@ import {
   getAuthenticatedBearerHeaders,
   getSessionAalClaim,
 } from '../utils/supabase';
+import {
+  shouldRouteToR2,
+  isVideoFile,
+  isR2BucketKey,
+  uploadFileDirectToR2,
+  cleanupOrphanedR2Object,
+  deleteR2Object,
+  recordR2MediaObjectInSupabase,
+  type R2UploadResult,
+} from '../utils/r2Upload';
 import { PortfolioPart } from './Navbar';
 
 function sanitizeDocumentDescription(desc?: string): string {
@@ -123,6 +135,15 @@ export interface PublicEngineeringDocument {
   downloadUrl?: string;
   hasServerFile?: boolean;
   isCustomUpload?: boolean;
+  storagePath?: string;
+  storage_provider?: 'cloudflare_r2' | 'supabase';
+  bucket_name?: string;
+  bucket_key?: string;
+  mime_type?: string;
+  size_bytes?: number;
+  visibility?: 'public' | 'private';
+  owner_id?: string | null;
+  upload_status?: string;
 }
 
 export interface QueuedUploadItem {
@@ -311,7 +332,9 @@ export const EngineeringHubPdfCardThumbnail: React.FC<{
     >
       {/* Category Icon */}
       <div className="w-12 h-12 rounded-2xl bg-white border border-slate-300 shadow-xs flex items-center justify-center text-cyan-800 mb-1">
-        {doc.category === 'Christians Book' || doc.category === 'Inspirational Book' || doc.category === 'Students Materials' ? (
+        {/\.(mp4|mov|webm|m4v|mkv|avi|ogv)$/i.test(doc.fileName || '') || (doc.mime_type || '').startsWith('video/') ? (
+          <Play className="w-6 h-6 text-cyan-700 fill-cyan-700/20" />
+        ) : doc.category === 'Christians Book' || doc.category === 'Inspirational Book' || doc.category === 'Students Materials' ? (
           <BookOpen className="w-6 h-6 text-cyan-700" />
         ) : doc.category === 'Technical Drawing' || doc.category === 'Production Blueprint' ? (
           <FileCode className="w-6 h-6 text-blue-700" />
@@ -394,6 +417,25 @@ const EngineeringHubModalPreview: React.FC<{ doc: PublicEngineeringDocument }> =
       mounted = false;
     };
   }, [doc.id, doc.fileName, doc.fileType, doc.previewUrl, docSource, canRenderFirstPage]);
+
+  const isVideoDoc =
+    (doc.mime_type || '').startsWith('video/') ||
+    /\.(mp4|mov|webm|m4v|mkv|avi|3gp|ogv)$/i.test(doc.fileName || '');
+
+  if (isVideoDoc && docSource) {
+    return (
+      <div className="w-full max-w-3xl bg-slate-950 rounded-xl overflow-hidden shadow-inner">
+        <video
+          src={String(docSource)}
+          poster={imgSrc || undefined}
+          controls
+          playsInline
+          preload="metadata"
+          className="w-full max-h-[60vh] object-contain"
+        />
+      </div>
+    );
+  }
 
   if (imgSrc) {
     return (
@@ -667,7 +709,7 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
               author: m.author || existing?.author || '',
               uploaderName: m.author || existing?.uploaderName || '',
               uploaderType: m.category === 'Students Materials' && !m.owner_id ? 'visitor' : 'owner',
-              status: 'approved',
+              status: m.is_approved === false ? 'pending' : 'approved',
               uploadDate: (m.created_at || '').split('T')[0] || new Date().toISOString().split('T')[0],
               uploadTimestamp: m.created_at ? new Date(m.created_at).getTime() : existing?.uploadTimestamp,
               downloadCount: m.download_count ?? existing?.downloadCount ?? 0,
@@ -683,6 +725,14 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
               hasServerFile: true,
               isCustomUpload: true,
               ...(m.storage_path ? { storagePath: m.storage_path } : {}),
+              ...(m.storage_provider ? { storage_provider: m.storage_provider } : {}),
+              ...(m.bucket_name ? { bucket_name: m.bucket_name } : {}),
+              ...(m.bucket_key ? { bucket_key: m.bucket_key } : {}),
+              ...(m.mime_type ? { mime_type: m.mime_type } : {}),
+              ...(typeof m.size_bytes === 'number' ? { size_bytes: m.size_bytes } : {}),
+              ...(m.visibility ? { visibility: m.visibility } : {}),
+              ...(m.owner_id !== undefined ? { owner_id: m.owner_id } : {}),
+              ...(m.upload_status ? { upload_status: m.upload_status } : {}),
             });
           }
         });
@@ -1123,28 +1173,59 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
     const total = queuedFiles.length;
     setUploadProgress({ current: 0, total, percent: 15, currentFileName: 'Uploading...' });
 
+    const uploadedR2Refs: R2UploadResult[] = [];
+    const isPendingVisitorSubmission = !isOwner && effectiveMode === 'student';
+
     try {
       const newDocs: PublicEngineeringDocument[] = await Promise.all(
         queuedFiles.map(async (item, i) => {
+          const useR2 = shouldRouteToR2(item.file, item.file.name);
+          const itemIsVideo = isVideoFile(item.file, item.file.name);
+
           setUploadProgress({
             current: i + 1,
             total,
             percent: Math.round(((i + 1) / (total * 2)) * 100),
-            currentFileName: 'Uploading...',
+            currentFileName: useR2 ? 'Uploading to Cloudflare R2...' : 'Uploading...',
           });
 
-          const supaRes = await uploadMaterialToSupabaseBucket(
-            item.file,
-            item.file.name,
-            ownerUid,
-            allowPublicStudentUpload
-          );
-          if (!supaRes || !supaRes.publicUrl) {
-            throw new Error(`Supabase Storage: Failed to generate public URL for "${item.file.name}"`);
-          }
+          let publicUrl = '';
+          let storagePath = '';
+          let r2Meta: R2UploadResult['metadata'] | undefined;
 
-          const publicUrl = supaRes.publicUrl;
-          const storagePath = supaRes.storagePath;
+          if (useR2) {
+            const r2Res = await uploadFileDirectToR2({
+              section: 'engineering_hub',
+              file: item.file,
+              fileName: item.file.name,
+              subFolder: itemIsVideo ? 'videos' : 'files',
+              pendingApproval: isPendingVisitorSubmission,
+              onProgress: (pct, stage) => {
+                setUploadProgress({
+                  current: i + 1,
+                  total,
+                  percent: Math.min(60, Math.round((pct * 0.6) / total + (i * 60) / total)),
+                  currentFileName: stage,
+                });
+              },
+            });
+            uploadedR2Refs.push(r2Res);
+            publicUrl = r2Res.publicUrl;
+            storagePath = r2Res.metadata.bucket_key;
+            r2Meta = r2Res.metadata;
+          } else {
+            const supaRes = await uploadMaterialToSupabaseBucket(
+              item.file,
+              item.file.name,
+              ownerUid,
+              allowPublicStudentUpload
+            );
+            if (!supaRes || !supaRes.publicUrl) {
+              throw new Error(`Supabase Storage: Failed to generate public URL for "${item.file.name}"`);
+            }
+            publicUrl = supaRes.publicUrl;
+            storagePath = supaRes.storagePath;
+          }
 
           const tagList = item.tags
             .split(',')
@@ -1182,13 +1263,13 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
             title: item.title.trim(),
             fileName: item.file.name,
             fileSize: item.fileSize,
-            fileType: item.fileType,
+            fileType: itemIsVideo ? (item.file.name.split('.').pop()?.toUpperCase() || 'VIDEO') : item.fileType,
             category: finalCategory,
             description: sanitizeDocumentDescription(item.description),
             author: effectiveUploader,
             uploaderName: effectiveUploader,
             uploaderType: isOwner ? 'owner' : 'visitor',
-            status: 'approved',
+            status: isPendingVisitorSubmission ? 'pending' : 'approved',
             uploadDate: new Date().toISOString().split('T')[0],
             uploadTimestamp: timestamp,
             downloadCount: 0,
@@ -1202,9 +1283,10 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
             downloadUrl: publicUrl,
             hasServerFile: true,
             isCustomUpload: true,
+            storagePath,
+            ...(r2Meta ? r2Meta : {}),
           };
 
-          (docObj as any).storagePath = storagePath;
           (docObj as any).fileUrl = publicUrl;
           return docObj;
         })
@@ -1213,9 +1295,38 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
       setUploadProgress({ current: 1, total, percent: 65, currentFileName: 'Saving to Supabase...' });
       await Promise.all(
         newDocs.map((docItem) =>
-          saveMaterialToSupabaseTable(docItem, ownerUid, allowPublicStudentUpload)
+          saveMaterialToSupabaseTable(
+            { ...docItem, isApproved: docItem.status === 'approved' },
+            ownerUid,
+            allowPublicStudentUpload
+          )
         )
       );
+
+      // Record R2 audit entries after primary DB save succeeds
+      newDocs.forEach((docItem) => {
+        if (docItem.storage_provider === 'cloudflare_r2' && docItem.bucket_key && docItem.bucket_name) {
+          void recordR2MediaObjectInSupabase({
+            section: 'engineering_hub',
+            entityId: docItem.id,
+            fileName: docItem.fileName,
+            publicUrl: docItem.downloadUrl || null,
+            metadata: {
+              storage_provider: 'cloudflare_r2',
+              bucket_name: docItem.bucket_name,
+              bucket_key: docItem.bucket_key,
+              mime_type: docItem.mime_type || 'application/octet-stream',
+              size_bytes: docItem.size_bytes || 0,
+              visibility: docItem.visibility || 'public',
+              owner_id: docItem.owner_id ?? null,
+              upload_status:
+                docItem.upload_status === 'pending_approval' || docItem.status === 'pending'
+                  ? 'pending_approval'
+                  : 'completed',
+            },
+          });
+        }
+      });
 
       setUploadProgress({ current: 1, total, percent: 85, currentFileName: 'Publishing...' });
 
@@ -1261,10 +1372,13 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
       setUploadProgress({ current: total, total, percent: 100, currentFileName: 'Upload complete!' });
       setIsPublishing(false);
       const count = newDocs.length;
-      const msg =
-        count === 1
-          ? `"${newDocs[0]?.title}" uploaded and published!`
-          : `All ${count} documents uploaded and published!`;
+      const msg = isPendingVisitorSubmission
+        ? count === 1
+          ? `"${newDocs[0]?.title}" submitted and awaiting owner approval.`
+          : `All ${count} submissions received and awaiting owner approval.`
+        : count === 1
+        ? `"${newDocs[0]?.title}" uploaded and published!`
+        : `All ${count} documents uploaded and published!`;
 
       showToast(msg, 'success');
       setQueuedFiles([]);
@@ -1273,6 +1387,10 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
       setUploadProgress({ current: 0, total: 0, percent: 0, currentFileName: '' });
       window.dispatchEvent(new CustomEvent('fesline_hub_docs_updated'));
     } catch (err: any) {
+      // Clean up any orphaned R2 objects if Postgres metadata write failed
+      if (uploadedR2Refs.length > 0) {
+        await Promise.allSettled(uploadedR2Refs.map((ref) => cleanupOrphanedR2Object(ref)));
+      }
       console.error('[Supabase Hub Upload/Database Error]:', err);
       setIsPublishing(false);
       setUploadError(`Upload failed: ${err?.message || 'Storage error'}`);
@@ -1323,7 +1441,14 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
         fetch(`/api/documents/${id}`, { method: 'DELETE', headers: authHeaders }),
       ];
       if (storagePath) {
-        deleteTasks.push(deleteMaterialFromSupabaseBucket(storagePath));
+        if (isR2BucketKey(storagePath)) {
+          deleteTasks.push(deleteR2Object({ bucketKey: storagePath }));
+          deleteTasks.push(
+            Promise.resolve(supabase.from('r2_media_objects').delete().eq('bucket_key', storagePath))
+          );
+        } else {
+          deleteTasks.push(deleteMaterialFromSupabaseBucket(storagePath));
+        }
       }
       const ownerUid = getAuthenticatedOwnerUid();
       if (ownerUid) {
@@ -1346,7 +1471,30 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
     setDocToDelete(null);
   };
 
-  const approvedDocs = useMemo(() => documents, [documents]);
+  const handleApproveDocument = async (doc: PublicEngineeringDocument, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!isOwner) return;
+    const ok = await approveMaterialInSupabaseTable(doc.id);
+    if (!ok) {
+      showToast('Failed to approve submission. Please retry.', 'error');
+      return;
+    }
+    setDocuments((prev) => {
+      const updated = prev.map((item) =>
+        item.id === doc.id ? { ...item, status: 'approved' as const, upload_status: 'completed' } : item
+      );
+      globalHubDocsMemoryCache = updated;
+      saveDocumentsToStorage(updated);
+      return updated;
+    });
+    showToast(`Approved "${doc.title || doc.fileName}" for public display.`, 'success');
+  };
+
+  // Visitors only see approved Engineering Hub items; Owner sees pending submissions too for approval
+  const approvedDocs = useMemo(
+    () => documents.filter((d) => d.status === 'approved' || isOwner),
+    [documents, isOwner]
+  );
 
   // Active categories only (derived strictly from live uploaded documents)
   const categories = useMemo(() => {
@@ -1785,6 +1933,18 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                         <Download className="w-3.5 h-3.5 text-white shrink-0" />
                       </a>
 
+                      {isOwner && doc.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={(e) => void handleApproveDocument(doc, e)}
+                          className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[10px] inline-flex items-center justify-center gap-1 transition-all cursor-pointer shadow-2xs shrink-0"
+                          title="Approve pending submission for public view"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Approve</span>
+                        </button>
+                      )}
+
                       {isOwner && (
                         <button
                           type="button"
@@ -1914,7 +2074,7 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                     ref={modalFileInputRef}
                     type="file"
                     multiple
-                    accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.ods,.odt,.epub,.rtf,.txt,.md,.markdown,.json,.xml,.step,.stp,.iges,.igs,.sldprt,.sldasm,.dwg,.dxf,.zip,.rar,.7z,.png,.jpg,.jpeg,.webp,.svg"
+                    accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.ods,.odt,.epub,.rtf,.txt,.md,.markdown,.json,.xml,.step,.stp,.iges,.igs,.sldprt,.sldasm,.dwg,.dxf,.zip,.rar,.7z,.png,.jpg,.jpeg,.webp,.svg,.mp4,.mov,.webm,.m4v,.mkv,.avi,.ogv"
                     onChange={(e) => {
                       if (e.target.files && e.target.files.length > 0) {
                         handleFilesPicked(e.target.files);
@@ -1927,7 +2087,7 @@ export const EngineeringDocumentHub: React.FC<EngineeringDocumentHubProps> = ({ 
                     ref={addMoreInputRef}
                     type="file"
                     multiple
-                    accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.ods,.odt,.epub,.rtf,.txt,.md,.markdown,.json,.xml,.step,.stp,.iges,.igs,.sldprt,.sldasm,.dwg,.dxf,.zip,.rar,.7z,.png,.jpg,.jpeg,.webp,.svg"
+                    accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.tsv,.ods,.odt,.epub,.rtf,.txt,.md,.markdown,.json,.xml,.step,.stp,.iges,.igs,.sldprt,.sldasm,.dwg,.dxf,.zip,.rar,.7z,.png,.jpg,.jpeg,.webp,.svg,.mp4,.mov,.webm,.m4v,.mkv,.avi,.ogv"
                     onChange={(e) => {
                       if (e.target.files && e.target.files.length > 0) {
                         handleFilesPicked(e.target.files);

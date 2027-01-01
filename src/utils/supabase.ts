@@ -1303,6 +1303,16 @@ export async function saveMaterialToSupabaseTable(
     institution?: string;
     viewsCount?: number;
     likesCount?: number;
+    status?: 'approved' | 'pending';
+    isApproved?: boolean;
+    storage_provider?: 'cloudflare_r2' | 'supabase';
+    bucket_name?: string;
+    bucket_key?: string;
+    mime_type?: string;
+    size_bytes?: number;
+    visibility?: 'public' | 'private';
+    owner_id?: string | null;
+    upload_status?: string;
   },
   uid?: string,
   allowPublicStudentUpload = false
@@ -1315,11 +1325,17 @@ export async function saveMaterialToSupabaseTable(
       throw new Error('Authentication required: Active Supabase session is required to upload this material.');
     }
     const ownerUid = activeUser ? uid || activeUser.id : null;
+    const resolvedApproved =
+      typeof material.isApproved === 'boolean'
+        ? material.isApproved
+        : material.status === 'pending'
+        ? false
+        : !allowPublicStudentUpload;
 
     const publicUrl = material.downloadUrl || material.fileUrl || null;
     const safeMaterialUuid = ensureValidUuid(material.id);
 
-    const payload: any = {
+    const basePayload: any = {
       id: safeMaterialUuid,
       owner_id: ownerUid,
       title: material.title,
@@ -1333,7 +1349,7 @@ export async function saveMaterialToSupabaseTable(
       file_url: publicUrl,
       storage_path: material.storagePath || null,
       tags: material.tags || [],
-      is_approved: true,
+      is_approved: resolvedApproved,
       level: material.level || '',
       department: material.department || '',
       institution: material.institution || '',
@@ -1344,10 +1360,33 @@ export async function saveMaterialToSupabaseTable(
     };
 
     if (material.author) {
-      payload.author = material.author;
+      basePayload.author = material.author;
     }
 
-    const { error } = await resilientSupabaseUpsert('materials', payload);
+    const r2Cols: Record<string, any> = {};
+    if (material.storage_provider) r2Cols.storage_provider = material.storage_provider;
+    if (material.bucket_name) r2Cols.bucket_name = material.bucket_name;
+    if (material.bucket_key) r2Cols.bucket_key = material.bucket_key;
+    if (material.mime_type) r2Cols.mime_type = material.mime_type;
+    if (typeof material.size_bytes === 'number') r2Cols.size_bytes = material.size_bytes;
+    if (material.visibility) r2Cols.visibility = material.visibility;
+    if (material.upload_status) r2Cols.upload_status = material.upload_status;
+
+    const hasR2Cols = Object.keys(r2Cols).length > 0;
+    let { error } = await resilientSupabaseUpsert(
+      'materials',
+      hasR2Cols ? { ...basePayload, ...r2Cols } : basePayload
+    );
+
+    // Graceful retry without R2 extension columns only if user hasn't run supabase_r2_storage_migration.sql yet
+    if (
+      error &&
+      hasR2Cols &&
+      /column .* (does not exist|schema cache)/i.test(error.message || '')
+    ) {
+      const retryRes = await resilientSupabaseUpsert('materials', basePayload);
+      error = retryRes.error;
+    }
 
     if (error) {
       console.error('[Supabase DB Materials Upsert Error]:', error.message);
@@ -1359,6 +1398,40 @@ export async function saveMaterialToSupabaseTable(
   } catch (err: any) {
     console.error('[Supabase DB Materials Save Error]:', err?.message || err);
     throw err;
+  }
+}
+
+export async function approveMaterialInSupabaseTable(materialId: string): Promise<boolean> {
+  try {
+    const safeUuid = ensureValidUuid(materialId);
+    const baseUpdate = {
+      is_approved: true,
+      updated_at: new Date().toISOString(),
+    };
+    let { error } = await supabase
+      .from('materials')
+      .update({ ...baseUpdate, upload_status: 'completed' })
+      .eq('id', safeUuid);
+
+    if (error && /column .* (does not exist|schema cache)/i.test(error.message || '')) {
+      const retry = await supabase.from('materials').update(baseUpdate).eq('id', safeUuid);
+      error = retry.error;
+    }
+    if (error) {
+      console.warn('[Supabase Approve Material Error]:', error.message);
+      return false;
+    }
+    cachedMaterialsData = null;
+    lastMaterialsFetchTime = 0;
+    try {
+      await supabase
+        .from('r2_media_objects')
+        .update({ upload_status: 'completed', updated_at: new Date().toISOString() })
+        .eq('entity_id', materialId);
+    } catch {}
+    return true;
+  } catch {
+    return false;
   }
 }
 

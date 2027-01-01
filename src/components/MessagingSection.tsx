@@ -59,14 +59,32 @@ import {
 import { VoiceNotePlayer, VoiceNoteData } from './VoiceNotePlayer';
 import { VisitorProfileModal, VisitorMessagingProfile } from './VisitorProfileModal';
 import { formatDuration, serializeMessagePayload, parseMessagePayload, safeDataUrlToBlobUrl, UniversalAudioRecorder, MessageReplyRef } from '../utils/audioUtils';
+import {
+  shouldRouteToR2,
+  isVideoFile,
+  uploadFileDirectToR2,
+  cleanupOrphanedR2Object,
+  recordR2MediaObjectInSupabase,
+  type R2UploadResult,
+} from '../utils/r2Upload';
+import { PrivateChatR2Attachment } from './PrivateChatR2Attachment';
 
 export interface ChatAttachment {
   id: string;
   name: string;
   size: string;
-  type: 'image' | 'pdf' | 'cad' | 'doc' | 'audio' | 'voice';
+  type: 'image' | 'video' | 'pdf' | 'cad' | 'doc' | 'audio' | 'voice';
   url?: string;
   duration?: number;
+  storage_provider?: 'cloudflare_r2' | 'supabase';
+  bucket_name?: string;
+  bucket_key?: string;
+  mime_type?: string;
+  size_bytes?: number;
+  visibility?: 'public' | 'private';
+  owner_id?: string | null;
+  upload_status?: string;
+  r2AccessToken?: string | null;
 }
 
 export interface ChatMessage {
@@ -1489,6 +1507,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
   const [selectedChatImage, setSelectedChatImage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pendingR2CleanupRef = useRef<Map<string, Pick<R2UploadResult, 'metadata' | 'cleanupToken'>>>(new Map());
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatFeedRef = useRef<HTMLDivElement>(null);
   const isUserScrolledUpRef = useRef(false);
@@ -2508,6 +2527,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     const currentReply = replyingTo ? { ...replyingTo } : undefined;
 
     // Optimistic UI clear: wipe input box, reply quote, and attachment tray in 0ms for instant feedback
+    currentAttachments.forEach((att) => {
+      pendingR2CleanupRef.current.delete(att.id);
+    });
     updateInputMessage('');
     setAttachedFiles([]);
     setReplyingTo(null);
@@ -2729,20 +2751,26 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
     }
   };
 
-  // File Upload Attachment (Uploaded concurrently to Supabase "materials" bucket with resilient Data URL fallback)
+  // File Upload Attachment (Videos & files >= 1 MB route directly to private Cloudflare R2; smaller files keep Supabase Storage)
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    const MAX_CHAT_UPLOAD_BYTES = 25 * 1024 * 1024;
+    if (!isOwner && !isVisitorLoggedIn) {
+      e.currentTarget.value = '';
+      setIsLoginRequiredPopupOpen(true);
+      return;
+    }
+
+    const MAX_R2_CHAT_UPLOAD_BYTES = 200 * 1024 * 1024;
     const rawFiles = Array.from(files);
     e.currentTarget.value = '';
 
     const validFiles: File[] = [];
     const skippedNames: string[] = [];
     for (const f of rawFiles) {
-      if (f.size === 0 || f.size > MAX_CHAT_UPLOAD_BYTES) {
-        skippedNames.push(f.size === 0 ? `${f.name} (empty)` : `${f.name} (>25 MB)`);
+      if (f.size === 0 || f.size > MAX_R2_CHAT_UPLOAD_BYTES) {
+        skippedNames.push(f.size === 0 ? `${f.name} (empty)` : `${f.name} (>200 MB)`);
       } else {
         validFiles.push(f);
       }
@@ -2753,6 +2781,10 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       setTimeout(() => setDbWriteError(null), 5000);
     }
     if (validFiles.length === 0) return;
+
+    const targetConvId = isOwner
+      ? (activeOwnerConvIdRef.current || activeConversation?.id || '')
+      : (conversationIdRef.current || myDeterministicConvId || '');
 
     const dataUrlToBlobSync = (dataUrl: string): Blob | null => {
       try {
@@ -2777,14 +2809,55 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       const uploadedAttachments = await Promise.all(
         validFiles.map(async (file): Promise<ChatAttachment> => {
           const extension = file.name.split('.').pop()?.toLowerCase() || '';
-          let type: 'image' | 'pdf' | 'cad' | 'doc' = 'doc';
-          if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].includes(extension)) type = 'image';
+          const fileIsVideo = isVideoFile(file, file.name);
+          let type: ChatAttachment['type'] = 'doc';
+          if (fileIsVideo) type = 'video';
+          else if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'svg'].includes(extension)) type = 'image';
           else if (['pdf'].includes(extension)) type = 'pdf';
-          else if (['step', 'stp', 'sldprt', 'iges', 'dwg', 'dxf'].includes(extension)) type = 'cad';
+          else if (['step', 'stp', 'sldprt', 'iges', 'dwg', 'dxf', 'stl'].includes(extension)) type = 'cad';
 
           const sizeKb = (file.size / 1024).toFixed(1);
           const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
           const sizeFormatted = file.size > 1024 * 1024 ? `${sizeMb} MB` : `${sizeKb} KB`;
+          const attId = `att-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+
+          // Automatic private Cloudflare R2 routing for ANY video or ANY file >= 1 MB
+          if (targetConvId && shouldRouteToR2(file, file.name)) {
+            const subFolder = fileIsVideo ? 'videos' : type === 'image' ? 'images' : 'files';
+            const r2Res = await uploadFileDirectToR2({
+              section: 'messages',
+              file,
+              fileName: file.name,
+              conversationId: targetConvId,
+              subFolder,
+            });
+            pendingR2CleanupRef.current.set(attId, {
+              metadata: r2Res.metadata,
+              cleanupToken: r2Res.cleanupToken,
+            });
+            void recordR2MediaObjectInSupabase({
+              section: 'messages',
+              entityId: targetConvId,
+              fileName: file.name,
+              publicUrl: null, // Strictly private — never store public URL for messages/
+              metadata: r2Res.metadata,
+            });
+            return {
+              id: attId,
+              name: file.name,
+              size: sizeFormatted,
+              type,
+              storage_provider: 'cloudflare_r2',
+              bucket_name: r2Res.metadata.bucket_name,
+              bucket_key: r2Res.metadata.bucket_key,
+              mime_type: r2Res.metadata.mime_type,
+              size_bytes: r2Res.metadata.size_bytes,
+              visibility: 'private',
+              owner_id: r2Res.metadata.owner_id,
+              upload_status: r2Res.metadata.upload_status,
+              r2AccessToken: r2Res.accessToken,
+            };
+          }
 
           let url = '';
           try {
@@ -2821,7 +2894,7 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
           }
 
           return {
-            id: `att-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            id: attId,
             name: file.name,
             size: sizeFormatted,
             type,
@@ -2831,6 +2904,9 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
       );
 
       setAttachedFiles((prev) => [...prev, ...uploadedAttachments]);
+    } catch (uploadErr: any) {
+      setDbWriteError(uploadErr?.message || 'Attachment upload failed. Please retry.');
+      setTimeout(() => setDbWriteError(null), 6000);
     } finally {
       setIsUploadingAttachment(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -2838,6 +2914,11 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
   };
 
   const handleRemoveAttachment = (id: string) => {
+    const pendingR2 = pendingR2CleanupRef.current.get(id);
+    if (pendingR2) {
+      pendingR2CleanupRef.current.delete(id);
+      void cleanupOrphanedR2Object(pendingR2);
+    }
     setAttachedFiles((prev) => prev.filter((a) => a.id !== id));
   };
 
@@ -3923,6 +4004,32 @@ export const MessagingSection: React.FC<MessagingSectionProps> = ({ onBack, isAc
                         {msg.attachments && msg.attachments.length > 0 && (
                           <div className="mt-2 space-y-2 pt-1.5 border-t border-black/10">
                             {msg.attachments.map((att) => {
+                              // Private Cloudflare R2 attachments never use public URLs — resolve via authorized signed access
+                              if (att.storage_provider === 'cloudflare_r2' && att.bucket_key) {
+                                const storedVisitorEmail =
+                                  typeof window !== 'undefined'
+                                    ? localStorage.getItem('visitor_email') || undefined
+                                    : undefined;
+                                return (
+                                  <PrivateChatR2Attachment
+                                    key={att.id}
+                                    attachment={{
+                                      id: att.id,
+                                      name: att.name,
+                                      size: att.size,
+                                      type: att.type,
+                                      bucket_key: att.bucket_key,
+                                      mime_type: att.mime_type,
+                                      r2AccessToken: att.r2AccessToken,
+                                    }}
+                                    conversationId={activeConversation.id}
+                                    visitorId={visitorId || activeConversation.visitorId}
+                                    email={storedVisitorEmail}
+                                    onExpandImage={(url) => setSelectedChatImage(url)}
+                                  />
+                                );
+                              }
+
                               const isImage = att.type === 'image' || (att.url && (att.url.startsWith('data:image/') || att.url.includes('/images/'))) || /\.(jpg|jpeg|png|webp|gif|svg|bmp)$/i.test(att.name || '');
                               const isPdf = att.type === 'pdf' || (att.url && att.url.includes('.pdf')) || /\.pdf$/i.test(att.name || '');
                               const isCad = att.type === 'cad' || /\.(step|stp|sldprt|sldasm|iges|igs|dwg|dxf)$/i.test(att.name || '');
